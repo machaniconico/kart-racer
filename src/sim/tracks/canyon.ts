@@ -104,4 +104,5 @@ export const canyon: TrackDef = {
     { kind: 'dirt', from: 451.5, to: 596.5 },
   ],
   themeId: 'canyon',
+  traits: { boostScale: 1.04, driftChargeScale: 1.1 },
 };

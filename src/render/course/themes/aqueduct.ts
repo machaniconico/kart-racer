@@ -19,6 +19,7 @@ export const aqueduct: CourseTheme = {
     bannerBackground: '#756040', bannerText: '#fff1cd',
     checker: [0xffedbd, 0x756040], signBackground: '#e2c48a', signText: '#51432d',
     surfaces: { ...meadow.colors.surfaces, dirt: 0xb49b70, fall: 0x328e9b },
+    dust: 0xc4e2eb,
   },
   fog: { color: 0xd8dfce, near: 200, far: 600 },
   lighting: {
@@ -26,6 +27,7 @@ export const aqueduct: CourseTheme = {
     sun: { ...meadow.lighting.sun, color: 0xffe5b5 },
   },
   budget: { trees: 0, rocks: 24, flowers: 0 },
+  atmosphere: { kind: 'spray', color: 0xd8f4ff, secondaryColor: 0x8cd6f0, count: 140, size: 0.48, fallSpeed: 1.5, driftSpeed: 2.2, opacity: 0.62 },
   buildProps(track, scene, budget) {
     // Box-built voussoirs, piers and trough share one existing Lambert program.
     const parts: THREE.BufferGeometry[] = [];

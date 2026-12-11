@@ -3,6 +3,7 @@ import { BASE_ROAD_HALF_WIDTH, BASE_WALL_HALF_WIDTH } from './widths';
 
 export const spire: TrackDef = {
   id: 'spire', name: 'SKY SPIRE', layoutVersion: 1, themeId: 'spire',
+  traits: { wind: { strength: 1.8, period: 9 }, jumpDurationScale: 1.2 },
   physics: {},
   // Three compact ascending terraces cross the ground return at right angles.
   // Level switchbacks and crossing approaches separate the climbs from the turns.

@@ -5,6 +5,7 @@ export const LUNAR_LENGTH = 2209.8782411911293;
 
 export const lunar: TrackDef = {
   id: 'lunar', name: 'LUNAR BASIN', layoutVersion: 1, themeId: 'lunar',
+  traits: { jumpDurationScale: 1.45, gripScale: 0.92 },
   // Crater plain, two basin-rim hairpins, the habitat overpass, then the outer rim.
   controlPoints: [
     [0, 4, -151.5], [0, 4, -100], [0, 4, 0], [0, 4, 100], [0, 4, 200],

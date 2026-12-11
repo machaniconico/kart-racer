@@ -22,6 +22,7 @@ export const harbor: CourseTheme = {
     gate: 0x285b72, bannerBackground: '#285b72', signBackground: '#f5f4e9', signText: '#285b72',
     surfaces: { ...meadow.colors.surfaces, dirt: harborPalette.sand, jump: harborPalette.accent },
     barrier: 0x82969d, motionBarrier: harborPalette.accent,
+    dust: 0xbde3eb,
   },
   fog: { color: harborPalette.fog, near: 180, far: 520 },
   lighting: { ...meadow.lighting, hemisphere: { sky: 0xe8f7ff, ground: 0x6e9ead, intensity: 2.25 } },
@@ -30,6 +31,7 @@ export const harbor: CourseTheme = {
     (signTrack.samples[index * harborLayout.samplesPerSegment]!.distance - 25) / signTrack.length),
   // Leave the GPU baseline null until M6-05; use low-poly instancing for harbour furniture.
   budget: { trees: 120, rocks: 72, flowers: 72 },
+  atmosphere: { kind: 'spray', color: 0xe2f6fa, secondaryColor: 0x9fd8e8, count: 120, size: 0.46, fallSpeed: 1.2, driftSpeed: 2.4, opacity: 0.55 },
   buildProps,
   buildLandmarks,
 };

@@ -7,6 +7,7 @@ const bank = 12 * Math.PI / 180;
 /** One route: lower outer loop, entry jump, upper aqueduct crossing, lower return. */
 export const aqueduct: TrackDef = {
   id: 'aqueduct', name: 'AQUEDUCT', layoutVersion: 1, themeId: 'aqueduct',
+  traits: { topSpeedScale: 1.04, jumpDurationScale: 1.15 },
   physics: {},
   controlPoints: [
     [-150, 0, 0], [-100, 0, 0], [-50, 0, 0], [0, 0, 0],

@@ -244,3 +244,73 @@ describe('touch steering sensitivity curve', () => {
     expect(gentle).toBeLessThan(sharp);
   });
 });
+
+describe('auto-accelerate preference (PC & touch)', () => {
+  it('keeps auto-accelerate active during keyboard steering and yields to brake', () => {
+    controls.setAutoAcceleratePreference(true);
+    const state = createRace(1);
+    while (state.phase !== 'racing') stepRace(state, state.karts.map(() => ({ ...neutral })));
+    fire(win, 'keydown', { code: 'ArrowRight' });
+    const steering = controls.sample(state, 0);
+    expect(controls.autoAccelerate).toBe(true);
+    expect(steering.throttle).toBe(1);
+    expect(steering.steer).not.toBe(0);
+    fire(win, 'keydown', { code: 'ArrowDown' });
+    const braking = controls.sample(state, 0);
+    expect(braking.brake).toBe(true);
+    expect(braking.throttle).toBe(0);
+  });
+
+  it('toggles preference and dispatches auto-accelerate-change from the touch button', () => {
+    const onChange = vi.fn();
+    root.addEventListener('auto-accelerate-change', onChange);
+    controls.setAutoAcceleratePreference(false);
+    fire(root.children.get('#auto-accelerate')!, 'click');
+    expect(controls.autoAccelerate).toBe(true);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    fire(root.children.get('#auto-accelerate')!, 'click');
+    expect(controls.autoAccelerate).toBe(false);
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps auto-accelerate active with gamepad steering, supports LB item, and yields to brake', () => {
+    controls.setAutoAcceleratePreference(true);
+    const state = createRace(1);
+    while (state.phase !== 'racing') stepRace(state, state.karts.map(() => ({ ...neutral })));
+    const makePad = (pressedIndices: number[], axis = 0, mapping = 'standard') => ({
+      connected: true,
+      mapping,
+      axes: [axis, 0],
+      buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pressedIndices.includes(i), value: pressedIndices.includes(i) ? 1 : 0 })),
+    });
+    // Idle virtual pad first, active standard pad second: pickGamepad must select the active pad.
+    gamepads = [makePad([], 0, ''), makePad([4], 0.8, 'standard')];
+    const frame = controls.sample(state, 0);
+    expect(controls.autoAccelerate).toBe(true);
+    expect(frame.throttle).toBe(1);
+    expect(frame.steer).not.toBe(0);
+    expect(frame.useItem).toBe(true);
+    // Pressing B (1) brakes and cuts throttle to 0 even with auto-accelerate enabled.
+    gamepads = [makePad([], 0, ''), makePad([1], 0, 'standard')];
+    const braking = controls.sample(state, 0);
+    expect(braking.brake).toBe(true);
+    expect(braking.throttle).toBe(0);
+  });
+
+  it('emits rising-edge pulses from pollGamepadMenu for A, B and Start', () => {
+    const makePad = (pressedIndices: number[]) => ({
+      connected: true,
+      mapping: 'standard',
+      axes: [0, 0],
+      buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pressedIndices.includes(i), value: pressedIndices.includes(i) ? 1 : 0 })),
+    });
+    gamepads = [makePad([0, 9])];
+    expect(controls.pollGamepadMenu()).toEqual({ confirm: true, cancel: false, pause: true });
+    // Holding the same buttons does not re-fire.
+    expect(controls.pollGamepadMenu()).toEqual({ confirm: false, cancel: false, pause: false });
+    // Releasing and pressing B fires cancel once.
+    gamepads = [makePad([1])];
+    expect(controls.pollGamepadMenu()).toEqual({ confirm: false, cancel: true, pause: false });
+    expect(controls.pollGamepadMenu()).toEqual({ confirm: false, cancel: false, pause: false });
+  });
+});

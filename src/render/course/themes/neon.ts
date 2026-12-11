@@ -19,6 +19,7 @@ export const neon: CourseTheme = {
     surfaces: { ice: 0x9deaff, boost: cyan, jump: 0xffc76b, dirt: 0x80543d, pit: 0x302724, spin: 0xb77ee0 },
     barrier: 0x725dc2,
     motionBarrier: pink, motionSpin: cyan,
+    dust: 0x59e6ff,
   },
   fog: { color: 0x27243e, near: 160, far: 450 },
   lighting: {
@@ -28,6 +29,7 @@ export const neon: CourseTheme = {
   // Advance notices for the rooftop hairpin, narrow street, island and chicane.
   signFractions: [0.19, 0.46, 0.59, 0.72],
   budget: { trees: 0, rocks: 0, flowers: 0 },
+  atmosphere: { kind: 'neonRain', color: 0x52f2ff, secondaryColor: 0xff5fd2, count: 150, size: 0.45, fallSpeed: 7.5, driftSpeed: 0.9, opacity: 0.72 },
   buildProps,
   buildLandmarks,
 };

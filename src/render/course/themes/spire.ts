@@ -12,6 +12,7 @@ export const spire: CourseTheme = {
     bannerBackground: '#163f45', bannerText: '#f5fff8', checker: [0xf5fff8, 0x168f91],
     signBackground: '#f5fff8', signText: '#163f45',
     surfaces: { ice: 0xc5f6f3, boost: 0x23c9be, jump: 0xffd25c },
+    dust: 0xe8f2fa,
   },
   fog: { color: 0xc4ded9, near: 320, far: 1100 },
   lighting: {
@@ -20,6 +21,7 @@ export const spire: CourseTheme = {
   },
   signFractions: [0.12, 0.28, 0.46, 0.50, 0.55, 0.72],
   budget: { trees: 32, rocks: 24, flowers: 48 },
+  atmosphere: { kind: 'wind', color: 0xffffff, secondaryColor: 0xd4ecff, count: 150, size: 0.52, fallSpeed: -0.6, driftSpeed: 5.0, opacity: 0.62 },
   buildProps,
   buildLandmarks,
 };

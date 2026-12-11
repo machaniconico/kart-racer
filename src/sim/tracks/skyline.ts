@@ -10,6 +10,7 @@ const base = { roadHalfWidth: BASE_ROAD_HALF_WIDTH, wallHalfWidth: BASE_WALL_HAL
 
 export const skyline: TrackDef = {
   id: 'skyline', name: 'STRATOS CITY', layoutVersion: 1, themeId: 'skyline',
+  traits: { driftChargeScale: 1.18, wind: { strength: 1.2, period: 12 } },
   // Twin upper skyways cross the low return spine above an open cloud sea.
   controlPoints: [
     [-341, 64, 0],

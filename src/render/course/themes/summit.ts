@@ -15,6 +15,7 @@ export const summit: CourseTheme = {
     gate: 0xa64f27, bannerBackground: '#a64f27', bannerText: '#ffffff',
     checker: [0xfff5de, 0x283b43], signBackground: '#ffe4a5', signText: '#42352b',
     surfaces: { ice: 0xb9e5ee, boost: 0x75dfb4, jump: 0xf4b35d },
+    dust: 0xeef7ff,
   },
   fog: { color: 0xd8e9e8, near: 230, far: 820 },
   lighting: {
@@ -23,6 +24,7 @@ export const summit: CourseTheme = {
   },
   signFractions: [0.035, 0.13, 0.25, 0.365, 0.43, 0.68, 0.92],
   budget: { trees: 96, rocks: 80, flowers: 0 },
+  atmosphere: { kind: 'blizzard', color: 0xffffff, secondaryColor: 0xcce8ff, count: 190, size: 0.54, fallSpeed: 4.2, driftSpeed: 4.8, opacity: 0.88 },
   buildProps,
   buildLandmarks,
 };

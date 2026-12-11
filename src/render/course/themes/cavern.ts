@@ -22,6 +22,7 @@ export const cavern: CourseTheme = {
     bannerBackground: '#101018', bannerText: '#49efff',
     checker: [0xb4f6ff, 0x101018], signBackground: '#49efff', signText: '#101018',
     surfaces: { ice: 0x92f4ff, boost: cavernPalette.cyan, jump: cavernPalette.magenta },
+    dust: 0xa8d8e8,
   },
   fog: { color: cavernPalette.fog, near: 45, far: 200 },
   lighting: {
@@ -30,6 +31,7 @@ export const cavern: CourseTheme = {
   },
   signFractions: [0.12, 0.25, 0.4, 0.6, 0.73, 0.84],
   budget: { trees: 112, rocks: 64, flowers: 96 },
+  atmosphere: { kind: 'crystals', color: 0x8ef5ff, secondaryColor: 0xd4a6ff, count: 130, size: 0.48, fallSpeed: 0.4, driftSpeed: 0.5, opacity: 0.78 },
   buildProps,
   buildLandmarks(track, scene) {
     // A faceted ceiling follows each chamber. Leave the crossing atrium open

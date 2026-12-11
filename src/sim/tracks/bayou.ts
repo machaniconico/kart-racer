@@ -5,6 +5,7 @@ export const BAYOU_LENGTH = 2225.08435121483;
 
 export const bayou: TrackDef = {
   id: 'bayou', name: 'MOONLIT BAYOU', layoutVersion: 1, themeId: 'bayou',
+  traits: { gripScale: 0.86, driftChargeScale: 1.1 },
   // Two meandering marsh loops meet at a raised, level timber crossing.
   controlPoints: [
     [103.432072, 2.000200, 107.282070],

@@ -37,6 +37,7 @@ export class Controls implements InputSource {
   private enabled = false;
   private auto = false;
   private touchAuto = true;
+  private autoPreference: boolean | null = null;
   private readonly keys = new Set<string>();
   private readonly pointers = new Map<number, { action: TouchAction; element: HTMLElement }>();
   private readonly listeners: Array<() => void> = [];
@@ -49,6 +50,8 @@ export class Controls implements InputSource {
   private itemQueued = false;
   // A gamepad item button still held across reset() stays ignored until it is released.
   private gamepadItemSuppressed = false;
+  // Previous frame state of gamepad menu buttons so presses fire once on the rising edge.
+  private prevGamepadMenu = { confirm: false, cancel: false, pause: false };
   // After reset(), auto-repeat from an item key held across the reset must not re-arm useItem.
   // Each key is unblocked only by its own fresh press or release.
   private readonly repeatBlockedItemKeys = new Set<string>();
@@ -97,7 +100,10 @@ export class Controls implements InputSource {
       });
     }
     if (this.autoButton) {
-      this.listen(this.autoButton, 'click', () => this.setAutoAccelerate(!this.auto));
+      this.listen(this.autoButton, 'click', () => {
+        this.setAutoAcceleratePreference(!this.autoAccelerate);
+        this.root.dispatchEvent(new Event('auto-accelerate-change'));
+      });
     }
     this.applyAutoAccelerate(this.auto);
   }
@@ -107,12 +113,18 @@ export class Controls implements InputSource {
   }
 
   get autoAccelerate(): boolean {
-    return this.auto;
+    return this.autoPreference ?? this.auto;
   }
 
   setAutoAccelerate(value: boolean): void {
     this.touchAuto = value;
     this.applyAutoAccelerate(value);
+  }
+
+  setAutoAcceleratePreference(enabled: boolean): void {
+    this.autoPreference = enabled;
+    this.touchAuto = enabled;
+    this.applyAutoAccelerate(enabled);
   }
 
   get steerSensitivity(): number {
@@ -165,7 +177,7 @@ export class Controls implements InputSource {
     const keyboardSteer = Number(right) - Number(left);
     const steer = keyboardSteer !== 0 ? keyboardSteer : (this.hasPointer('steer') ? this.steering : gamepad.steer);
     const brake = this.keys.has('ArrowDown') || this.keys.has('KeyS') || this.hasPointer('brake') || gamepad.brake;
-    const accelerating = this.auto || this.keys.has('ArrowUp') || this.keys.has('KeyW') || this.hasPointer('throttle');
+    const accelerating = this.autoAccelerate || this.keys.has('ArrowUp') || this.keys.has('KeyW') || this.hasPointer('throttle');
     const frame: InputFrame = {
       steer: playerSteerToSim(clamp(steer, -1, 1)),
       throttle: brake ? 0 : Math.max(Number(accelerating), gamepad.throttle),
@@ -180,7 +192,7 @@ export class Controls implements InputSource {
 
   private countdownThrottle(gamepad: InputFrame): number {
     const brake = this.keys.has('ArrowDown') || this.keys.has('KeyS') || this.hasPointer('brake') || gamepad.brake;
-    const accelerating = this.auto || this.keys.has('ArrowUp') || this.keys.has('KeyW') || this.hasPointer('throttle');
+    const accelerating = this.autoAccelerate || this.keys.has('ArrowUp') || this.keys.has('KeyW') || this.hasPointer('throttle');
     return brake ? 0 : Math.max(Number(accelerating), gamepad.throttle);
   }
 
@@ -221,7 +233,7 @@ export class Controls implements InputSource {
     // Shift alone (e.g. Shift+Tab in a menu) is not gameplay while the race is not accepting input.
     if (!this.enabled && ITEM_KEYS.has(event.code) && event.code.startsWith('Shift')) return;
     this.setTouchMode(false);
-    this.applyAutoAccelerate(false);
+    if (this.autoPreference === null) this.applyAutoAccelerate(false);
     if (!this.enabled || !GAME_KEYS.has(event.code)) return;
     event.preventDefault();
     if (this.repeatBlockedItemKeys.has(event.code)) {
@@ -242,7 +254,7 @@ export class Controls implements InputSource {
     this.reset();
     this.touchMode = value;
     this.root.classList.toggle('touch-device', value);
-    this.applyAutoAccelerate(value ? this.touchAuto : false);
+    this.applyAutoAccelerate(this.autoPreference ?? (value ? this.touchAuto : false));
     this.root.dispatchEvent(new Event('input-device-change'));
   }
 
@@ -310,25 +322,54 @@ export class Controls implements InputSource {
     return false;
   }
 
-  private readGamepad(): InputFrame {
+  /** Polls gamepad menu/system buttons (A=confirm, B=cancel, Start/Options=pause) as rising-edge pulses. */
+  pollGamepadMenu(): { confirm: boolean; cancel: boolean; pause: boolean } {
+    const pad = this.pickGamepad();
+    const pressed = (index: number): boolean => pad?.buttons[index]?.pressed ?? false;
+    const now = {
+      confirm: pressed(0),
+      cancel: pressed(1),
+      pause: pressed(9),
+    };
+    const pulse = {
+      confirm: now.confirm && !this.prevGamepadMenu.confirm,
+      cancel: now.cancel && !this.prevGamepadMenu.cancel,
+      pause: now.pause && !this.prevGamepadMenu.pause,
+    };
+    this.prevGamepadMenu = now;
+    return pulse;
+  }
+
+  private pickGamepad(): Gamepad | undefined {
     try {
       const pads = navigator.getGamepads?.();
-      const pad = pads && [...pads].find((candidate) => candidate?.connected);
-      if (!pad) return neutral();
-      const value = (index: number): number => pad.buttons[index]?.value ?? 0;
-      const pressed = (index: number): boolean => pad.buttons[index]?.pressed ?? false;
-      const axis = pad.axes[0] ?? 0;
-      const stick = Math.abs(axis) > 0.14 ? Math.sign(axis) * (Math.abs(axis) - 0.14) / 0.86 : 0;
-      return {
-        steer: clamp(pressed(14) || pressed(15) ? Number(pressed(15)) - Number(pressed(14)) : stick, -1, 1),
-        throttle: clamp(Math.max(value(7), value(0)), 0, 1),
-        brake: value(6) > 0.2 || pressed(1),
-        drift: pressed(2),
-        useItem: pressed(5) || pressed(3),
-      };
+      if (!pads) return undefined;
+      const connected = [...pads].filter((candidate): candidate is Gamepad => Boolean(candidate?.connected));
+      if (connected.length <= 1) return connected[0];
+      // Prefer a pad currently receiving input, then standard-mapped pads, then the first connected pad.
+      const isActive = (pad: Gamepad): boolean =>
+        pad.buttons.some((button) => button?.pressed || (button?.value ?? 0) > 0.2) ||
+        pad.axes.some((axis) => Math.abs(axis ?? 0) > 0.2);
+      return connected.find(isActive) ?? connected.find((pad) => pad.mapping === 'standard') ?? connected[0];
     } catch {
       // Sandboxed documents and some browsers disable Gamepad API access.
-      return neutral();
+      return undefined;
     }
+  }
+
+  private readGamepad(): InputFrame {
+    const pad = this.pickGamepad();
+    if (!pad) return neutral();
+    const value = (index: number): number => pad.buttons[index]?.value ?? 0;
+    const pressed = (index: number): boolean => pad.buttons[index]?.pressed ?? false;
+    const axis = pad.axes[0] ?? 0;
+    const stick = Math.abs(axis) > 0.14 ? Math.sign(axis) * (Math.abs(axis) - 0.14) / 0.86 : 0;
+    return {
+      steer: clamp(pressed(14) || pressed(15) ? Number(pressed(15)) - Number(pressed(14)) : stick, -1, 1),
+      throttle: clamp(Math.max(value(7), value(0)), 0, 1),
+      brake: value(6) > 0.2 || pressed(1),
+      drift: pressed(2),
+      useItem: pressed(5) || pressed(4) || pressed(3),
+    };
   }
 }

@@ -6,6 +6,7 @@ import { BASE_ROAD_HALF_WIDTH, BASE_WALL_HALF_WIDTH, WIDTH_SCALE } from './width
 // Two parallel pier straights lead into separate northern and southern promenades.
 const layout: TrackDef = {
   id: 'harbor', name: 'TIDEWATER HARBOR', layoutVersion: 1, themeId: 'harbor',
+  traits: { wind: { strength: 1.1, period: 14 } },
   controlPoints: [
     [0, 1, 0], [48, 1, 0], [96, 4, 0], [144, 4, 0], [192, 4, 0], [218, 4, 0],
     [245, 4, 0], [264.092, 4, 7.908], [272, 4, 27],

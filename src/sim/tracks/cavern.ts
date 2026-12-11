@@ -7,6 +7,7 @@ const narrow = { roadHalfWidth: BASE_ROAD_HALF_WIDTH * 0.55, wallHalfWidth: BASE
 
 export const cavern: TrackDef = {
   id: 'cavern', name: 'CRYSTAL HOLLOW', layoutVersion: 1, themeId: 'cavern',
+  traits: { gripScale: 0.9, boostScale: 1.04 },
   // Two irregular chambers curl around a raised crystal bridge. Long, curved
   // transitions keep the silhouette organic and the crossing approaches level.
   controlPoints: [

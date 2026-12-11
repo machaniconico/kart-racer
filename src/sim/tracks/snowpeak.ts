@@ -44,6 +44,7 @@ const layout: TrackDef = {
     { distance: 765, roadHalfWidth: BASE_ROAD_HALF_WIDTH, wallHalfWidth: BASE_WALL_HALF_WIDTH },
   ],
   themeId: 'snowpeak',
+  traits: { gripScale: 0.88 },
 };
 
 // Derive seam keys from the sampled geometry, never a copied length measurement.

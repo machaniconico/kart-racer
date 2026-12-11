@@ -8,6 +8,7 @@ const narrow = { roadHalfWidth: BASE_ROAD_HALF_WIDTH * 0.55, wallHalfWidth: BASE
 
 export const forest: TrackDef = {
   id: 'forest', name: 'MOSSWOOD TRAIL', layoutVersion: 1, themeId: 'forest',
+  traits: { gripScale: 1.06, driftChargeScale: 1.12 },
   controlPoints: [
     // A broad, level log bridge clears the lower trail by 13.2 m. Its gentle
     // approaches keep the full spline (including overshoot) below 14 m of relief.

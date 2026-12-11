@@ -38,10 +38,12 @@ describe('MEADOW course', () => {
   it('pins the layout 3 initial race JSON and default course', () => {
     const state = createRace(1, { trackId: 'meadow' });
     expect(state.cpuLevel).toBe('normal');
-    // M7-00: compared without the added cpuLevel key so the pre-v17 golden stays byte-identical.
-    expect(JSON.stringify({ ...state, cpuLevel: undefined })).toBe(MEADOW_RACE_JSON);
+    // Keep the original layout golden, adding only the fixed defaults for the new kart fields.
+    const expected = MEADOW_RACE_JSON.replaceAll('"airTime":0,"lastBand":',
+      '"airTime":0,"trickArmed":false,"trickAnimTime":0,"slipstreamTime":0,"lastBand":');
+    expect(JSON.stringify({ ...state, cpuLevel: undefined })).toBe(expected);
     expect(JSON.stringify(createRace(1))).toBe(JSON.stringify(state));
-    expect(JSON.stringify(JSON.parse(MEADOW_RACE_JSON))).toBe(MEADOW_RACE_JSON);
+    expect(JSON.stringify(JSON.parse(expected))).toBe(expected);
   });
 
   it('keeps the course length between 2100 and 2400 m', () => {

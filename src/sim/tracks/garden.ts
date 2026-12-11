@@ -6,6 +6,7 @@ import { BASE_ROAD_HALF_WIDTH, BASE_WALL_HALF_WIDTH, WIDTH_SCALE } from './width
 // The eastern teardrop leads to a raised cherry grove and a long pond promenade.
 const layout: TrackDef = {
   id: 'garden', name: 'BLOSSOM GARDEN', layoutVersion: 1, themeId: 'garden',
+  traits: { gripScale: 1.08 },
   controlPoints: [
     [0, 1, 0], [80, 1, 0], [160, 1, 0], [203, 1, 0],
     [230, 1, 0], [254.395, 1, 10.105], [264.5, 1, 34.5],

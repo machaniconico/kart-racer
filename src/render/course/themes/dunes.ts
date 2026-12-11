@@ -18,6 +18,7 @@ export const dunes: CourseTheme = {
     dash: 0xffe3a0, gate: 0x62435c, bannerBackground: '#62435c', bannerText: '#ffedb9',
     checker: [0xffedb9, 0x62435c], signBackground: '#f3cf7b', signText: '#483b69',
     surfaces: { ice: 0xd6e8eb, boost: 0xffce79, jump: 0xffce79, dirt: 0xb58a49, pit: 0x664633 },
+    dust: 0xe6c27a,
   },
   fog: { color: dunesPalette.dust, near: 115, far: 390 },
   lighting: {
@@ -26,6 +27,7 @@ export const dunes: CourseTheme = {
   },
   signFractions: [0.085, 0.35, 0.58, 0.73, 0.80, 0.87],
   budget: { trees: 72, rocks: 64, flowers: 96 },
+  atmosphere: { kind: 'sand', color: 0xf2d18c, secondaryColor: 0xdba95c, count: 170, size: 0.5, fallSpeed: 0.9, driftSpeed: 4.5, opacity: 0.62 },
   buildProps,
   buildLandmarks(_track, scene) {
     // The third launch sits inside the long sand basin: keep its paint above the dirt decal.

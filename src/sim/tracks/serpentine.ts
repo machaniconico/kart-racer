@@ -11,6 +11,7 @@ export const SERPENTINE_LENGTH = 2328.5952422904697;
 // Approaches fan apart before the road widens again, leaving room for the rails.
 export const serpentine: TrackDef = {
   id: 'serpentine', name: 'SERPENT PASS', layoutVersion: 1, themeId: 'serpentine',
+  traits: { driftChargeScale: 1.25, gripScale: 1.05 },
   controlPoints: [
     // Lower switchback: a level, 50%-width drift zone at 350–409 m.
     [0, 4, 0], [100, 4, 0], [200, 4, 0], [290, 4, 0], [330, 4, 0],

@@ -1,6 +1,23 @@
 import type * as THREE from 'three';
 import type { Track } from '../../sim';
 
+export type AtmosphereKind =
+  | 'petals' | 'pollen' | 'snow' | 'blizzard' | 'embers' | 'sand'
+  | 'neonRain' | 'fireflies' | 'spray' | 'crystals' | 'stardust' | 'wind';
+
+export interface AtmosphereSpec {
+  readonly kind: AtmosphereKind;
+  readonly color: number;
+  readonly secondaryColor?: number;
+  readonly count: number;
+  readonly size: number;
+  /** Downward fall speed in m/s (negative rises upward, e.g. volcanic embers). */
+  readonly fallSpeed: number;
+  /** Ambient horizontal sway/drift speed in m/s. */
+  readonly driftSpeed: number;
+  readonly opacity: number;
+}
+
 export interface SceneryBudget {
   readonly trees: number;
   readonly rocks: number;
@@ -30,6 +47,7 @@ export interface CourseTheme {
     readonly signBackground: string;
     readonly signText: string;
     readonly surfaces: Readonly<Record<'ice' | 'boost' | 'jump', number>>;
+    readonly dust?: number;
   };
   readonly fog: { readonly color: number; readonly near: number; readonly far: number };
   readonly lighting: {
@@ -43,6 +61,7 @@ export interface CourseTheme {
   };
   readonly signFractions: readonly number[];
   readonly budget: SceneryBudget;
+  readonly atmosphere?: AtmosphereSpec;
   buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): void;
   buildLandmarks(track: Track, scene: THREE.Group): void;
 }

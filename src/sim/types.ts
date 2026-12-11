@@ -1,4 +1,5 @@
 import type { ItemType, KartEffects, ProjectileKind, TrapKind } from './itemTypes';
+import type { KartClass } from './kartClasses';
 export type { ItemType } from './itemTypes';
 
 export interface InputFrame {
@@ -13,7 +14,11 @@ export interface InputSource {
   sample(state: RaceState, kartId: number): InputFrame;
 }
 
-export interface RacerSpec { name: string; color: number; human: boolean }
+export interface RacerSpec {
+  name: string; color: number; human: boolean;
+  /** Omitted or 'balanced' keeps every multiplier at 1 (legacy behaviour). */
+  kartClass?: KartClass;
+}
 /** Profiles are in slot order; omitted slots use CPU defaults. */
 export type CpuLevel = 'easy' | 'normal' | 'hard';
 export const CPU_LEVELS: readonly CpuLevel[] = ['easy', 'normal', 'hard'];
@@ -35,6 +40,8 @@ export interface KartState extends Pose {
   name: string;
   color: number;
   human: boolean;
+  /** Absent means 'balanced'; createRace only sets it for other classes so legacy state JSON is unchanged. */
+  kartClass?: KartClass;
   effects: KartEffects;
   speed: number;
   steer: number;
@@ -52,6 +59,9 @@ export interface KartState extends Pose {
   spinTime: number;
   hopTime: number;
   airTime: number;
+  trickArmed: boolean;
+  trickAnimTime: number;
+  slipstreamTime: number;
   item: ItemType | null;
   wrongWay: boolean;
   startedLap: boolean;
@@ -160,6 +170,21 @@ export interface SurfaceZone {
   readonly respawnAt?: number;
 }
 
+export interface CourseTraits {
+  /** Jump flight time and arc height multiplier (e.g. 1.45 on low-gravity LUNAR). */
+  readonly jumpDurationScale?: number;
+  /** Base max-speed multiplier (clamped to [0.94, 1.08]). */
+  readonly topSpeedScale?: number;
+  /** Normal-road grip and steering response multiplier (clamped to [0.82, 1.15]). */
+  readonly gripScale?: number;
+  /** Drift mini-turbo charge rate multiplier (clamped to [0.85, 1.3]). */
+  readonly driftChargeScale?: number;
+  /** Additional boost max-speed multiplier (clamped to [0.95, 1.08]). */
+  readonly boostScale?: number;
+  /** Periodic lateral crosswind in m/s (strength clamped to [-2.2, 2.2]). */
+  readonly wind?: { readonly strength: number; readonly period: number };
+}
+
 export interface TrackDef {
   readonly id: TrackId;
   readonly name: string;
@@ -178,6 +203,8 @@ export interface TrackDef {
   readonly layoutVersion?: number;
   /** Opts into extreme-course validation and physics; absent preserves legacy behavior. */
   readonly physics?: { readonly maxRoll?: number };
+  /** Course-specific driving feel modifiers (low gravity, crosswind, grip, speed, drift charge). */
+  readonly traits?: CourseTraits;
   readonly widthKeys?: readonly WidthKey[];
   /** Linearly interpolated roll (rollAt), wrapping across the seam like widthKeys; absent means 0. */
   readonly bankKeys?: readonly BankKey[];

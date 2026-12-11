@@ -23,6 +23,7 @@ export const garden: CourseTheme = {
     checker: [gardenPalette.blossom, gardenPalette.white], signBackground: '#fff8fa', signText: '#714154',
     surfaces: { ice: 0xd9edf0, boost: 0xe6c571, jump: gardenPalette.blossom,
       dirt: 0xa4a291, pit: gardenPalette.pond },
+    dust: 0xe6c8d2,
   },
   fog: { color: 0xf3e8eb, near: 190, far: 510 },
   lighting: {
@@ -31,6 +32,7 @@ export const garden: CourseTheme = {
   },
   signFractions: [0.085, 0.26, 0.40, 0.45, 0.54, 0.63, 0.77, 0.91],
   budget: { trees: 100, rocks: 48, flowers: 140 },
+  atmosphere: { kind: 'petals', color: 0xffc4db, secondaryColor: 0xffe6f0, count: 150, size: 0.56, fallSpeed: 1.4, driftSpeed: 1.8, opacity: 0.82 },
   buildProps,
   buildLandmarks(_track, scene) {
     const island = scene.getObjectByName('islands') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;

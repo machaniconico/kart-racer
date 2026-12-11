@@ -9,3 +9,5 @@ export * from './items';
 export * from './itemTypes';
 export * from './itemAi';
 export * from './steer';
+export * from './mechanics';
+export * from './kartClasses';

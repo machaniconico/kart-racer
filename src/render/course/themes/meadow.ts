@@ -15,6 +15,7 @@ export const meadow: CourseTheme = {
     checker: [0xffffee, 0x203a3d], signBackground: '#fff0aa', signText: '#184f43',
     surfaces: { ice: 0xbdefff, boost: 0x64e3a8, jump: 0xffbe62, dirt: 0x99683f, pit: 0x302724, spin: 0xb77ee0 },
     barrier: 0x927050,
+    dust: 0xb8d48c,
   },
   fog: { color: 0xb4e1df, near: 170, far: 460 },
   lighting: {
@@ -26,6 +27,7 @@ export const meadow: CourseTheme = {
   // M5-00's 2149.6 m dry run rendered 78,406 triangles against a 158,975 cap.
   // Moderate prop growth leaves room for the new width/bank ribbons; M5-05 measures the GPU total.
   budget: { trees: 240, rocks: 72, flowers: 192 },
+  atmosphere: { kind: 'pollen', color: 0xfff8c4, secondaryColor: 0xe8ffd1, count: 110, size: 0.42, fallSpeed: 0.5, driftSpeed: 1.4, opacity: 0.65 },
   buildProps,
   // MEADOW has no course-specific landmarks.
   buildLandmarks() {},

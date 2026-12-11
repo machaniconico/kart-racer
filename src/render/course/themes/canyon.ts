@@ -16,6 +16,7 @@ export const canyon: CourseTheme = {
     checker: [0xffe8b5, 0x442c25], signBackground: '#ffda79', signText: '#623525',
     surfaces: { ice: 0xbdefff, boost: 0x64e3a8, jump: 0xfbc45a, dirt: 0xb47a3e, pit: 0x302724, spin: 0xb77ee0 },
     barrier: 0xa85c39,
+    dust: 0xd68c59,
   },
   fog: { color: 0xeac797, near: 155, far: 490 },
   lighting: {
@@ -26,6 +27,7 @@ export const canyon: CourseTheme = {
   // M5: double the props on the three-times-longer course; keep the remaining
   // 60 triangles/metre + 30k allowance for ribbons, the deck and kart shadows.
   budget: { trees: 192, rocks: 88, flowers: 120 },
+  atmosphere: { kind: 'sand', color: 0xe6a572, secondaryColor: 0xc97b4b, count: 130, size: 0.48, fallSpeed: 0.7, driftSpeed: 2.8, opacity: 0.55 },
   buildProps,
   buildLandmarks,
 };

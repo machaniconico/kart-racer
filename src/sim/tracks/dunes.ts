@@ -5,6 +5,7 @@ export const DUNES_LENGTH = 2239.8539616102685;
 
 export const dunes: TrackDef = {
   id: 'dunes', name: 'SIROCCO DUNES', layoutVersion: 1, themeId: 'dunes',
+  traits: { gripScale: 0.9, wind: { strength: 1.6, period: 11 } },
   // Three sand ridges frame a broad basin; the western return snakes through a canyon.
   controlPoints: [
     [-230, 4, -240], [-130, 4, -240], [-30, 15, -240], [50, 13, -240],

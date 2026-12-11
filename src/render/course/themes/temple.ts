@@ -22,6 +22,7 @@ export const temple: CourseTheme = {
     checker: [0xefdaa0, 0x344c36], signBackground: '#d8b65a', signText: '#243a2b',
     surfaces: { ice: 0xb5dcd1, boost: templePalette.gold, jump: templePalette.gold,
       dirt: 0x536d39, pit: 0x253d34, spin: templePalette.gold },
+    dust: 0xa8a682,
   },
   // Density 1.4x meadow (near 170 / far 460): distances divided by 1.4.
   fog: { color: templePalette.fog, near: 121, far: 329 },
@@ -31,6 +32,7 @@ export const temple: CourseTheme = {
   },
   signFractions: [0.06, 0.115, 0.19, 0.36, 0.46, 0.55, 0.75, 0.88],
   budget: { trees: 120, rocks: 64, flowers: 72 },
+  atmosphere: { kind: 'pollen', color: 0xffe699, secondaryColor: 0xa6e8b8, count: 120, size: 0.45, fallSpeed: -0.45, driftSpeed: 0.9, opacity: 0.68 },
   buildProps,
   buildLandmarks(_track, scene) {
     // Keep the shared island footprint and instance transforms, replacing its

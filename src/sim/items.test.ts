@@ -533,7 +533,7 @@ describe('aura and storm', () => {
 });
 
 describe('effect snapshot compatibility and deterministic replay', () => {
-  it('registers every effect field and matches the protocol v20 fingerprint', () => {
+  it('registers every effect field and matches the protocol v21 fingerprint', () => {
     expect(KART_EFFECT_LAYOUT.map(({ field }) => field).sort()).toEqual(Object.keys(createKartEffects()).sort());
     for (const field of ['charges', 'rapidTime', 'auraTime', 'shrinkTime']) {
       expect(KART_EFFECT_LAYOUT.some((entry) => entry.field === field)).toBe(true);
@@ -543,7 +543,7 @@ describe('effect snapshot compatibility and deterministic replay', () => {
       hash = Math.imul(hash ^ character.charCodeAt(0), 0x01000193) >>> 0;
     }
     expect(hash.toString(16).padStart(8, '0')).toBe(LAYOUT_FINGERPRINT);
-    expect(PROTOCOL_VERSION).toBe(20);
+    expect(PROTOCOL_VERSION).toBe(21);
     const state = race();
     state.karts[0]!.item = 'rapidDash';
     press(state, state.karts[0]!);
@@ -1707,7 +1707,7 @@ describe('I2 held-item defense', () => {
     expect(state.traps).toHaveLength(0);
   });
 
-  it('simulates forty projectiles while snapshots retain at most twenty-seven', () => {
+  it('simulates forty projectiles while snapshots retain at most twenty-six', () => {
     const state = race();
     state.boxes = createRace(42).boxes;
     const owner = state.karts[0]!;
@@ -1719,9 +1719,9 @@ describe('I2 held-item defense', () => {
     advanceItems(track, state, FIXED_DT);
     expect(state.projectiles).toHaveLength(40);
     const buffer = encodeSnapshot(state, 0, 0);
-    expect(buffer.byteLength).toBe(1200);
+    expect(buffer.byteLength).toBe(1191);
     const decoded = decodeSnapshot(buffer, createRace(42))!;
-    expect(decoded.state.projectiles).toHaveLength(27);
+    expect(decoded.state.projectiles).toHaveLength(26);
     for (let tick = 0; tick < 360; tick++) advanceItems(track, state, FIXED_DT);
     expect(state.projectiles).toHaveLength(0);
     expect(isRaceState(JSON.parse(JSON.stringify(state)))).toBe(true);

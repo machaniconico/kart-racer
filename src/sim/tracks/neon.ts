@@ -126,4 +126,5 @@ export const neon: TrackDef = {
     { kind: 'spin', from: 150, to: 162, offsetMin: -6, offsetMax: 6, rate: 1 },
   ],
   themeId: 'neon',
+  traits: { driftChargeScale: 1.2, boostScale: 1.05 },
 };

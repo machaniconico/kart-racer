@@ -21,6 +21,7 @@ export const skyline: CourseTheme = {
     surfaces: { ice: 0xbdefff, boost: skylinePalette.glass, jump: 0xffd774,
       pit: skylinePalette.fog, spin: skylinePalette.accent },
     barrier: 0x849eb7, motionBarrier: skylinePalette.glass, motionSpin: skylinePalette.accent,
+    dust: 0xaeb8c4,
   },
   fog: { color: skylinePalette.fog, near: 300, far: 1000 },
   lighting: {
@@ -30,6 +31,7 @@ export const skyline: CourseTheme = {
   // Advance signs for the chicane, first gap, hairpin, island, second gap and wind gate.
   signFractions: [0.065, 0.15, 0.20, 0.44, 0.62, 0.79],
   budget: { trees: 64, rocks: 48, flowers: 72 },
+  atmosphere: { kind: 'neonRain', color: 0xaad8ff, secondaryColor: 0xffe49e, count: 130, size: 0.42, fallSpeed: 5.5, driftSpeed: 2.0, opacity: 0.58 },
   buildProps,
   buildLandmarks,
 };

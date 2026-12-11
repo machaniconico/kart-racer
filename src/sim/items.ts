@@ -3,6 +3,7 @@ import { getAIInput } from './ai';
 import { hasOpponent } from './itemAi';
 import { chooseItem } from './itemTable';
 import { random } from './random';
+import { resetKartMechanics } from './mechanics';
 import type { ProjectileState } from './itemTypes';
 import { corridorAt, exclusionAt, freeIntervalFor, widthAt } from './corridor';
 import { barrierEscape, insideBarrier, projectToTrack, sameLevel, sampleTrack, surfaceHeightAt, wrapDistance } from './track';
@@ -83,9 +84,9 @@ export function onKartContact(state: RaceState, first: KartState, second: KartSt
   if (secondModifiers.contactHit) hitKart(state, first);
 }
 
-export function giveBoost(state: RaceState, kart: KartState, duration: number): void {
+export function giveBoost(state: RaceState, kart: KartState, duration: number, value?: number): void {
   kart.boostTime = Math.max(kart.boostTime, duration);
-  state.events.push({ type: 'boost', kartId: kart.id });
+  state.events.push(value === undefined ? { type: 'boost', kartId: kart.id } : { type: 'boost', kartId: kart.id, value });
 }
 
 /** Called each tick; item input edges belong to the item subsystem. */
@@ -223,6 +224,7 @@ export function hitKart(state: RaceState, kart: KartState): void {
   if (kart.finishTime !== null || kart.spinTime > 0 || getKartModifiers(state, kart,
     { steer: 0, throttle: 0, brake: false, drift: false, useItem: false }).invulnerable) return;
   kart.spinTime = 1.05;
+  resetKartMechanics(kart);
   kart.speed *= 0.3;
   kart.driftTime = 0;
   kart.driftDirection = 0;

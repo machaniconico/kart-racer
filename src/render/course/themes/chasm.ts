@@ -14,6 +14,7 @@ export const chasm: CourseTheme = {
     gate: 0x873c51, bannerBackground: '#532b3a', bannerText: '#fff1cb',
     checker: [0xffefce, 0x532b3a], signBackground: '#f3d582', signText: '#532b3a',
     surfaces: { ice: 0xc7e3e5, boost: 0x75dfc1, jump: 0xf3d582 },
+    dust: 0xcf8e68,
   },
   fog: { color: 0xdfbcc2, near: 210, far: 950 },
   lighting: {
@@ -22,6 +23,7 @@ export const chasm: CourseTheme = {
   },
   signFractions: [0.035, 0.15, 0.225, 0.36, 0.55, 0.72, 0.9],
   budget: { trees: 56, rocks: 80, flowers: 0 },
+  atmosphere: { kind: 'wind', color: 0xf2d4b8, secondaryColor: 0xffffff, count: 120, size: 0.46, fallSpeed: -0.8, driftSpeed: 3.6, opacity: 0.52 },
   buildProps,
   buildLandmarks,
 };

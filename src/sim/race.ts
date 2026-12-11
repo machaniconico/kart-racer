@@ -3,6 +3,11 @@ import { getAIInput } from './ai';
 import { random } from './random';
 import { advanceItems, getKartModifiers, giveBoost, onKartContact, useItem } from './items';
 import { createKartEffects } from './itemTypes';
+import { getKartClassStats, isKartClass } from './kartClasses';
+import {
+  computeSlipstreamTarget, resetKartMechanics, SLIPSTREAM_BOOST_DURATION, SLIPSTREAM_CHARGE_TIME,
+  stepJumpTrick, TRICK_ANIM_DURATION,
+} from './mechanics';
 import { corridorAt, exclusionAt, freeIntervalFor, widthAt } from './corridor';
 import type { CorridorNormal } from './corridor';
 import { barrierEscape, insideBarrier, projectToTrack, rollAt, sameLevel, sampleTrack, slopeAt, surfaceHeightAt } from './track';
@@ -48,6 +53,27 @@ const CPU_SPEED_HARD = 1.06;
 const CPU_PACE_MIN = 0.95;
 const CPU_PACE_MAX = 1.06;
 
+/**
+ * Mechanic timers hold whole ticks as `ticks * FIXED_DT`, exactly the value a v21 snapshot decodes.
+ * Accumulating `+= FIXED_DT` drifts by ulps, so a host and a predictor resumed from the wire
+ * could cross the 72-tick slipstream charge one tick apart.
+ */
+function wireTicks(seconds: number): number {
+  return Math.round(seconds / FIXED_DT);
+}
+
+function clampTrait(value: number | undefined, min: number, max: number): number {
+  return value !== undefined && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : 1;
+}
+
+/** Periodic lateral crosswind (m/s) along the track's +lateral axis; 0 on calm courses. */
+export function windAt(track: Track, time: number): number {
+  const wind = track.def.traits?.wind;
+  if (!wind || !Number.isFinite(wind.strength) || !Number.isFinite(wind.period) || wind.period <= 0) return 0;
+  const strength = Math.max(-2.2, Math.min(2.2, wind.strength));
+  return Math.sin((time / wind.period) * Math.PI * 2) * strength;
+}
+
 export function createRace(seed: number, options: RaceOptions = {}): RaceState {
   if (options.racers && options.racers.length > NAMES.length) throw new RangeError('A race supports at most eight racers');
   const { trackId = 'meadow', laps = DEFAULT_LAPS } = options;
@@ -79,8 +105,12 @@ export function createRace(seed: number, options: RaceOptions = {}): RaceState {
       boostTime: 0, spinTime: 0, hopTime: 0, item: null, wrongWay: false,
       startedLap: false, lapProgress: 0, lapValid: true, previousDrift: false,
       previousItem: false, aiPhase: random(state) * Math.PI * 2, hitCooldown: 0, airTime: 0,
-      lastBand: -1,
+      trickArmed: false, trickAnimTime: 0, slipstreamTime: 0, lastBand: -1,
     });
+    // Only non-balanced classes get the property, so balanced state JSON stays byte-identical.
+    if (racer?.kartClass !== undefined && racer.kartClass !== 'balanced' && isKartClass(racer.kartClass)) {
+      state.karts[id]!.kartClass = racer.kartClass;
+    }
   }
   for (const pose of itemBoxes ? track.boxPoses : []) {
     state.boxes.push({ id: state.nextEntityId++, ...pose, respawnTime: 0 });
@@ -106,13 +136,16 @@ function updateProjection(track: Track, kart: KartState): void {
   const roll = rollAt(track, kart.trackDistance);
   if (roll !== 0) kart.y += Math.sin(roll) * kart.lateralOffset;
   if (kart.airTime > 0) {
+    const jumpScale = clampTrait(track.def.traits?.jumpDurationScale, 0.8, 1.6);
     if (track.def.physics !== undefined) {
       const jump = jumpAt(track, kart.trackDistance);
-      const t = 1 - kart.airTime / jump.duration;
-      kart.y += jump.height * 4 * t * (1 - t);
+      const duration = jump.duration * jumpScale;
+      const t = 1 - kart.airTime / duration;
+      kart.y += jump.height * jumpScale * 4 * t * (1 - t);
     } else {
-      const t = 1 - kart.airTime / JUMP_DURATION;
-      kart.y += JUMP_HEIGHT * 4 * t * (1 - t);
+      const duration = JUMP_DURATION * jumpScale;
+      const t = 1 - kart.airTime / duration;
+      kart.y += JUMP_HEIGHT * jumpScale * 4 * t * (1 - t);
     }
   }
 }
@@ -289,8 +322,10 @@ function collideWall(track: Track, state: RaceState, kart: KartState): void {
   }
 }
 
-function advanceKart(track: Track, state: RaceState, kart: KartState, input: InputFrame): void {
+function advanceKart(track: Track, state: RaceState, kart: KartState, input: InputFrame, drafting: boolean): number {
   kart.boostTime = Math.max(0, kart.boostTime - FIXED_DT);
+  kart.trickAnimTime = Math.max(0, wireTicks(kart.trickAnimTime) - 1) * FIXED_DT;
+  if (kart.spinTime > 0) resetKartMechanics(kart);
   kart.spinTime = Math.max(0, kart.spinTime - FIXED_DT);
   kart.hopTime = Math.max(0, kart.hopTime - FIXED_DT);
   kart.hitCooldown = Math.max(0, kart.hitCooldown - FIXED_DT);
@@ -307,19 +342,27 @@ function advanceKart(track: Track, state: RaceState, kart: KartState, input: Inp
   useItem(state, kart, kart.effects.rouletteTime > 0 ? { ...input, useItem: itemPressed } : input);
   kart.previousItem = itemPressed;
   const previous: PreviousPose = { x: kart.x, z: kart.z, trackDistance: kart.trackDistance, lateralOffset: kart.lateralOffset };
+  if (!drafting) kart.slipstreamTime = Math.max(0, wireTicks(kart.slipstreamTime) - 2) * FIXED_DT;
   if (kart.airTime > 0) {
     kart.airTime = Math.max(0, kart.airTime - FIXED_DT);
+    const trick = stepJumpTrick({ airTime: kart.airTime, wasAirborne: true, spinTime: kart.spinTime,
+      drift: input.drift, previousDrift: kart.previousDrift, trickArmed: kart.trickArmed });
+    kart.trickArmed = trick.trickArmed;
+    if (trick.triggeredNow) kart.trickAnimTime = wireTicks(TRICK_ANIM_DURATION) * FIXED_DT;
     kart.previousDrift = input.drift;
     kart.x += Math.sin(kart.heading) * kart.speed * FIXED_DT;
     kart.z += Math.cos(kart.heading) * kart.speed * FIXED_DT;
     updateProjection(track, kart);
     collideCorridor(track, state, kart, state.time, previous);
-    return;
+    return trick.boostDuration;
   }
+  const traits = track.def.traits;
+  const classStats = getKartClassStats(kart.kartClass);
+  const driftChargeScale = clampTrait(traits?.driftChargeScale, 0.85, 1.3) * classStats.driftCharge;
   if (input.drift && !kart.previousDrift && kart.speed > 5 && kart.spinTime === 0) kart.hopTime = 0.32;
   if (input.drift && kart.speed > 8 && kart.spinTime === 0) {
     if (kart.driftDirection === 0 && Math.abs(input.steer) > 0.12) kart.driftDirection = Math.sign(input.steer);
-    if (kart.driftDirection !== 0) kart.driftTime += FIXED_DT;
+    if (kart.driftDirection !== 0) kart.driftTime += FIXED_DT * driftChargeScale;
   } else if (kart.driftTime > 0 || kart.driftDirection !== 0) {
     if (!input.drift && kart.spinTime === 0 && kart.driftTime >= DRIFT_BLUE_TIME) {
       giveBoost(state, kart, kart.driftTime >= DRIFT_ORANGE_TIME ? 1.25 : 0.65);
@@ -328,6 +371,14 @@ function advanceKart(track: Track, state: RaceState, kart: KartState, input: Inp
     kart.driftDirection = 0;
   }
   kart.previousDrift = input.drift;
+  if (drafting && kart.boostTime === 0) {
+    const charged = wireTicks(kart.slipstreamTime) + 1;
+    kart.slipstreamTime = charged * FIXED_DT;
+    if (charged >= wireTicks(SLIPSTREAM_CHARGE_TIME)) {
+      kart.slipstreamTime = 0;
+      giveBoost(state, kart, SLIPSTREAM_BOOST_DURATION, 4);
+    }
+  }
   const onGrass = Math.abs(kart.lateralOffset) > widthAt(track, kart.trackDistance).roadHalfWidth;
   const surface = surfaceAt(track, kart.trackDistance, kart.lateralOffset);
   const onIce = surface === 'ice';
@@ -360,7 +411,10 @@ function advanceKart(track: Track, state: RaceState, kart: KartState, input: Inp
     }
   }
   maxSpeed *= modifiers.maxSpeedMultiplier;
-  if (kart.boostTime > 0) maxSpeed *= 1.46;
+  if (kart.slipstreamTime > 0.25) maxSpeed *= 1 + Math.min(0.05, kart.slipstreamTime * 0.04);
+  if (traits?.topSpeedScale !== undefined) maxSpeed *= clampTrait(traits.topSpeedScale, 0.94, 1.08);
+  maxSpeed *= classStats.topSpeed;
+  if (kart.boostTime > 0) maxSpeed *= 1.46 * clampTrait(traits?.boostScale, 0.95, 1.08);
   if (grade !== 0) maxSpeed *= Math.max(0.80, Math.min(1.15, 1 - 0.5 * grade));
   if (onGrass) maxSpeed = Math.min(maxSpeed, kart.boostTime > 0 ? 26 : 14);
   // Dirt mirrors grass: boosting raises its cap to 26, but the cap always holds.
@@ -370,6 +424,7 @@ function advanceKart(track: Track, state: RaceState, kart: KartState, input: Inp
   // Dirt stops driving at its cap (boosted or not) so full throttle settles there instead of overshooting the drag.
   let acceleration = spinning || (onDirt && kart.speed >= maxSpeed) ? 0 :
     input.throttle * (kart.boostTime > 0 ? 36 : onGrass ? 13 : onIce ? 15 : onDirt ? 16 : 22);
+  acceleration *= classStats.accel;
   if (grade !== 0 && acceleration !== 0) acceleration *= Math.max(0.5, Math.min(1.3, 1 - 0.8 * grade));
   const deceleration = spinning ? 12 : input.brake ? (onIce ? 18 : 42) : input.throttle > 0 ? 2.1 : onIce ? 1.8 : 5.5;
   kart.speed = Math.max(0, kart.speed + (acceleration - deceleration) * FIXED_DT);
@@ -379,11 +434,12 @@ function advanceKart(track: Track, state: RaceState, kart: KartState, input: Inp
     kart.speed = Math.min(maxSpeed, Math.max(0, kart.speed - 9.8 * 0.6 * grade * FIXED_DT));
   }
   if (kart.speed > maxSpeed) kart.speed += (maxSpeed - kart.speed) * Math.min(1, FIXED_DT * (onGrass ? 6 : 4));
-  kart.steer += (input.steer - kart.steer) * Math.min(1, FIXED_DT * (onIce ? 6 : 12));
+  const gripScale = clampTrait(traits?.gripScale, 0.82, 1.15);
+  kart.steer += (input.steer - kart.steer) * Math.min(1, FIXED_DT * (onIce ? 6 : 12 * gripScale));
   if (!spinning) {
     // Reach full steering at low speed, then ease it off through fast corners.
     let turnRate = Math.max(1.72, 2.1 - Math.max(0, kart.speed - 15) * 0.025) *
-      Math.min(1, kart.speed / 6) * (onIce ? 0.5 : onDirt ? 0.85 : 1);
+      Math.min(1, kart.speed / 6) * (onIce ? 0.5 : onDirt ? 0.85 : (0.5 + 0.5 * gripScale)) * classStats.handling;
     // Countersteering opens the arc without reversing an established drift.
     const steering = kart.driftDirection === 0 ? kart.steer : kart.driftDirection * 0.75 + kart.steer * 0.6;
     // A banked turn grips harder when steering toward its low (−sign(roll)) side.
@@ -407,8 +463,17 @@ function advanceKart(track: Track, state: RaceState, kart: KartState, input: Inp
   const travelHeading = kart.heading - slip;
   kart.x += Math.sin(travelHeading) * kart.speed * FIXED_DT;
   kart.z += Math.cos(travelHeading) * kart.speed * FIXED_DT;
+  if (traits?.wind && kart.speed > 3 && !spinning && kart.finishTime === null) {
+    const crosswind = windAt(track, state.time);
+    if (crosswind !== 0) {
+      const sample = sampleTrack(track, kart.trackDistance);
+      kart.x += sample.tz * crosswind * FIXED_DT;
+      kart.z -= sample.tx * crosswind * FIXED_DT;
+    }
+  }
   updateProjection(track, kart);
   collideCorridor(track, state, kart, state.time, previous);
+  return 0;
 }
 
 function collideKarts(track: Track, state: RaceState): void {
@@ -491,8 +556,13 @@ export function stepRace(state: RaceState, inputs: readonly InputFrame[]): void 
   }
   state.racingTicks++;
   state.time = state.racingTicks * FIXED_DT;
-  const previous = state.karts.map((kart) => ({ x: kart.x, z: kart.z, trackDistance: kart.trackDistance, airTime: kart.airTime }));
-  for (const kart of state.karts) advanceKart(track, state, kart, normalizeInput(inputs[kart.id]));
+  const previous = state.karts.map(kart => ({
+    x: kart.x, z: kart.z, trackDistance: kart.trackDistance, airTime: kart.airTime,
+    // Evaluate every draft from the same pre-move poses. Only humans receive it, preserving CPU pace.
+    drafting: kart.human && kart.finishTime === null && computeSlipstreamTarget(kart, state.karts, track.length),
+  }));
+  const landingBoosts = state.karts.map((kart, i) =>
+    advanceKart(track, state, kart, normalizeInput(inputs[kart.id]), previous[i]!.drafting));
   collideKarts(track, state);
   const hasPit = track.def.surfaces.some(zone => zone.kind === 'pit');
   for (let i = 0; i < state.karts.length; i++) {
@@ -511,6 +581,7 @@ export function stepRace(state: RaceState, inputs: readonly InputFrame[]): void 
       kart.lateralOffset = 0;
       kart.speed = 0;
       kart.spinTime = 1.5;
+      resetKartMechanics(kart);
       kart.steer = 0;
       kart.boostTime = 0;
       kart.driftTime = 0;
@@ -531,11 +602,16 @@ export function stepRace(state: RaceState, inputs: readonly InputFrame[]): void 
       insideZone(track, 'pit', kart.trackDistance, kart.lateralOffset))) {
       kart.speed = Math.min(kart.speed, 3);
       kart.spinTime = 1.0;
+      resetKartMechanics(kart);
       state.events.push({ type: 'hit', kartId: kart.id, value: 2 });
+    } else if (landingBoosts[i]! > 0 && kart.spinTime === 0) {
+      // The landing counts only after ground hazards and contact hits have been resolved.
+      giveBoost(state, kart, landingBoosts[i]!, 3);
     }
     if (crossedZone(track, 'boost', from, kart.trackDistance, kart.lateralOffset)) giveBoost(state, kart, 0.5);
     if (kart.speed >= 10 && crossedZone(track, 'jump', from, kart.trackDistance, kart.lateralOffset)) {
-      kart.airTime = track.def.physics !== undefined ? jumpAt(track, kart.trackDistance).duration : JUMP_DURATION;
+      const jumpScale = clampTrait(track.def.traits?.jumpDurationScale, 0.8, 1.6);
+      kart.airTime = (track.def.physics !== undefined ? jumpAt(track, kart.trackDistance).duration : JUMP_DURATION) * jumpScale;
       kart.driftTime = 0;
       kart.driftDirection = 0;
       kart.hopTime = 0;

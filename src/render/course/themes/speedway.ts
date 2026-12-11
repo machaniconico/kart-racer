@@ -21,6 +21,7 @@ export const speedway: CourseTheme = {
     checker: [speedwayPalette.white, 0x292a30], signBackground: '#d83b36', signText: '#fff4e8',
     surfaces: { ice: 0xbdefff, boost: 0xffce55, jump: 0xffce55, dirt: 0x7d7668, pit: 0x292a30 },
     barrier: 0xb5b7bc, motionBarrier: speedwayPalette.red,
+    dust: 0xc8ccd0,
   },
   fog: { color: speedwayPalette.sky, near: 240, far: 950 },
   lighting: {
@@ -30,6 +31,7 @@ export const speedway: CourseTheme = {
   signFractions: [0.25, 0.29, 0.74, 0.79],
   // Reuse the shared scenery budget slots for towers, grandstands and roof panels.
   budget: { trees: 24, rocks: 64, flowers: 16 },
+  atmosphere: { kind: 'wind', color: 0xffffff, secondaryColor: 0xffe699, count: 100, size: 0.36, fallSpeed: 0.2, driftSpeed: 5.5, opacity: 0.42 },
   buildProps,
   buildLandmarks() {},
 };

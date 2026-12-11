@@ -18,6 +18,7 @@ export const serpentine: CourseTheme = {
     dash: 0xd5c7aa, gate: 0x60442f, bannerBackground: '#493a30', bannerText: '#ffe7b0',
     checker: [0xffe7b0, 0x493a30], signBackground: '#e88932', signText: '#392f2c',
     surfaces: { ice: 0xc6dfec, boost: 0xf1c861, jump: 0xe88932 },
+    dust: 0xb8b2a6,
   },
   fog: { color: 0xc4b9a6, near: 180, far: 500 },
   lighting: {
@@ -27,6 +28,7 @@ export const serpentine: CourseTheme = {
   // Both narrow switchbacks, the wider summit hairpin and the banked descent.
   signFractions: [0.135, 0.345, 0.54, 0.75, 0.9],
   budget: { trees: 140, rocks: 64, flowers: 80 },
+  atmosphere: { kind: 'wind', color: 0xeef5f0, secondaryColor: 0xc2d8cc, count: 110, size: 0.4, fallSpeed: 0.6, driftSpeed: 3.2, opacity: 0.48 },
   buildProps,
   buildLandmarks() {},
 };

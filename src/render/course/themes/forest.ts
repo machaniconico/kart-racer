@@ -21,6 +21,7 @@ export const forest: CourseTheme = {
     gate: 0xeee5b8, bannerBackground: '#243c2b', bannerText: '#fff4ca',
     checker: [0xfff4ca, 0x243c2b], signBackground: '#fff4ca', signText: '#243c2b',
     surfaces: { dirt: 0x795535, jump: forestPalette.accent, ice: 0xbdefff, boost: 0x64e3a8 },
+    dust: 0x8fa868,
   },
   fog: { color: forestPalette.fog, near: 120, far: 320 },
   lighting: {
@@ -30,6 +31,7 @@ export const forest: CourseTheme = {
   // Notices precede the two narrows, two hairpins and both S sections by 20–80 m.
   signFractions: [80, 410, 840, 1280, 1570, 1870].map(distance => distance / FOREST_LENGTH),
   budget: { trees: 240, rocks: 72, flowers: 192 },
+  atmosphere: { kind: 'fireflies', color: 0xdfff8a, secondaryColor: 0x99f2a8, count: 110, size: 0.48, fallSpeed: -0.35, driftSpeed: 0.8, opacity: 0.72 },
   buildProps,
   buildLandmarks,
 };

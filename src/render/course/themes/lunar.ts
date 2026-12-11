@@ -21,6 +21,7 @@ export const lunar: CourseTheme = {
     checker: [0xeaf4ff, 0x30333c], signBackground: '#8fe8ff', signText: '#182029',
     surfaces: { ice: 0xcceeff, boost: lunarPalette.accent, jump: 0xf6d879,
       dirt: 0x89878d, pit: lunarPalette.crater },
+    dust: 0x9b9ca6,
   },
   fog: { color: lunarPalette.sky, near: 1800, far: 6000 },
   lighting: {
@@ -29,6 +30,7 @@ export const lunar: CourseTheme = {
   },
   signFractions: [0.03, 0.09, 0.17, 0.34, 0.44, 0.60, 0.71, 0.84],
   budget: { trees: 36, rocks: 96, flowers: 48 },
+  atmosphere: { kind: 'stardust', color: 0xdcf4ff, secondaryColor: 0x99ccff, count: 150, size: 0.46, fallSpeed: -0.15, driftSpeed: 0.6, opacity: 0.75 },
   buildProps,
   buildLandmarks,
 };

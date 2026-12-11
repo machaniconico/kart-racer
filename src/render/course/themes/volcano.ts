@@ -19,6 +19,7 @@ export const volcano: CourseTheme = {
     dash: 0xbba392, gate: 0x50323a, bannerBackground: '#38252b', bannerText: '#ffd498',
     checker: [0xffd498, 0x2b2224], signBackground: '#ffb347', signText: '#2b2224',
     surfaces: { ice: 0xbdefff, boost: 0xffb347, jump: 0xffb347, dirt: 0x655c60, pit: volcanoPalette.lava },
+    dust: 0x8a5b4a,
   },
   fog: { color: volcanoPalette.fog, near: 170, far: 460 },
   lighting: {
@@ -28,6 +29,7 @@ export const volcano: CourseTheme = {
   // Before the two switchbacks, ridge, downhill fissures, bank and western S bends.
   signFractions: [0.175, 0.35, 0.43, 0.565, 0.65, 0.78, 0.88],
   budget: { trees: 120, rocks: 72, flowers: 120 },
+  atmosphere: { kind: 'embers', color: 0xff7b29, secondaryColor: 0xffd25a, count: 160, size: 0.54, fallSpeed: -2.8, driftSpeed: 1.5, opacity: 0.88 },
   buildProps,
   buildLandmarks(_track, scene) {
     // buildCourse owns the decal and its material; keep its actual pit cutouts emissive.

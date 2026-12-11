@@ -15,6 +15,7 @@ export const snowpeak: CourseTheme = {
     checker: [0xf8fcff, 0x294659], signBackground: '#edf6fa', signText: '#315c75',
     surfaces: { ice: 0x9fdfed, boost: 0x64e3a8, jump: 0xffbe62, dirt: 0x887059, pit: 0x302724, spin: 0xb77ee0 },
     barrier: 0x728a9a,
+    dust: 0xeaf6ff,
   },
   // The horizon matches the fog so distant peaks fade without a hard silhouette.
   fog: { color: 0xdce8ed, near: 65, far: 330 },
@@ -28,6 +29,7 @@ export const snowpeak: CourseTheme = {
   // This layout: 106,084 course triangles + 5,784 shadow triangles, cap 165,738.
   // Moderate instanced growth leaves room for karts/items; M5-05 measures the GPU total.
   budget: { trees: 240, rocks: 90, flowers: 0 },
+  atmosphere: { kind: 'snow', color: 0xffffff, secondaryColor: 0xd6efff, count: 180, size: 0.52, fallSpeed: 3.4, driftSpeed: 1.6, opacity: 0.85 },
   buildProps,
   buildLandmarks,
 };

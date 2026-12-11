@@ -21,6 +21,7 @@ export const bayou: CourseTheme = {
     bannerBackground: '#193b48', bannerText: '#e4d2ff',
     checker: [0xe4d2ff, 0x23383d], signBackground: '#b281ff', signText: '#182c35',
     surfaces: { ice: 0x86c7d1, boost: 0xb281ff, jump: 0xc6a3ff, dirt: bayouPalette.mud, pit: bayouPalette.water },
+    dust: 0x73694e,
   },
   fog: { color: bayouPalette.fog, near: 75, far: 280 },
   lighting: {
@@ -29,6 +30,7 @@ export const bayou: CourseTheme = {
   },
   signFractions: [0.07, 0.25, 0.38, 0.55, 0.72, 0.88],
   budget: { trees: 100, rocks: 48, flowers: 160 },
+  atmosphere: { kind: 'fireflies', color: 0xd8ff6e, secondaryColor: 0x7affc8, count: 140, size: 0.52, fallSpeed: -0.25, driftSpeed: 0.7, opacity: 0.82 },
   buildProps,
   buildLandmarks(track, scene) {
     const water = scene.getObjectByName('surface:pit') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;

@@ -21,6 +21,7 @@ export const velodrome: CourseTheme = {
     checker: [velodromePalette.white, velodromePalette.plum],
     signBackground: '#341b37', signText: '#ffaf32',
     surfaces: { ice: 0xc8f4f6, boost: 0xffd166, jump: 0xffd166, dirt: 0x9b8061, pit: 0x183c46 },
+    dust: 0xc2c8d0,
   },
   fog: { color: 0x281724, near: 160, far: 700 },
   lighting: {
@@ -30,6 +31,7 @@ export const velodrome: CourseTheme = {
   signFractions: [0.20, 0.39, 0.69, 0.89],
   // Existing budget slots count lighting towers, seating tiers and canopies.
   budget: { trees: 20, rocks: 60, flowers: 20 },
+  atmosphere: { kind: 'wind', color: 0xe6f0ff, secondaryColor: 0x99d6ff, count: 100, size: 0.36, fallSpeed: 0.2, driftSpeed: 5.2, opacity: 0.45 },
   buildProps,
   buildLandmarks(_track, scene) {
     // Floodlit timber without scene lights: buildCourse owns the road material, and an emissive
