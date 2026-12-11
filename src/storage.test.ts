@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  loadBest, loadCpuLevel, loadSensitivity, loadSteerAssist, saveBest, saveCpuLevel, saveSensitivity, saveSteerAssist,
+  loadAutoAccelerate, loadBest, loadCpuLevel, loadCupTrophies, loadKartClass, loadSensitivity, loadSteerAssist,
+  saveAutoAccelerate, saveBest, saveCpuLevel, saveCupTrophy, saveKartClass, saveSensitivity, saveSteerAssist,
 } from './storage';
 import { CPU_LEVELS } from './sim/types';
 import { TRACK_IDS } from './sim/tracks';
@@ -284,5 +285,139 @@ describe('storage CPU level', () => {
     vi.stubGlobal('localStorage', { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } });
     expect(loadCpuLevel()).toBe('normal');
     expect(() => saveCpuLevel('hard')).not.toThrow();
+  });
+});
+
+describe('storage auto-accelerate', () => {
+  it('defaults to null, round-trips booleans, and rejects invalid values', () => {
+    expect(loadAutoAccelerate()).toBeNull();
+    saveAutoAccelerate(true);
+    expect(loadAutoAccelerate()).toBe(true);
+    saveAutoAccelerate(false);
+    expect(loadAutoAccelerate()).toBe(false);
+    for (const bad of ['', '1', 'yes', 'null']) {
+      store.set('pocket-circuit.auto-accelerate.v1', bad);
+      expect(loadAutoAccelerate()).toBeNull();
+    }
+  });
+
+  it('survives throwing storage', () => {
+    vi.stubGlobal('localStorage', { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } });
+    expect(loadAutoAccelerate()).toBeNull();
+    expect(() => saveAutoAccelerate(true)).not.toThrow();
+  });
+});
+
+describe('storage GP cup trophies', () => {
+  const KEY = 'pocket-circuit.gp-trophy.v1';
+
+  it('starts empty and round-trips a trophy', () => {
+    expect(loadCupTrophies()).toEqual({});
+    saveCupTrophy('sunrise', 'normal', 2);
+    expect(loadCupTrophies()).toEqual({ sunrise: { normal: 2 } });
+    expect(JSON.parse(store.get(KEY)!)).toEqual({ sunrise: { normal: 2 } });
+  });
+
+  it('only keeps a better (smaller) rank', () => {
+    saveCupTrophy('sunrise', 'normal', 2);
+    saveCupTrophy('sunrise', 'normal', 3);
+    expect(loadCupTrophies().sunrise?.normal).toBe(2);
+    saveCupTrophy('sunrise', 'normal', 1);
+    expect(loadCupTrophies().sunrise?.normal).toBe(1);
+    saveCupTrophy('sunrise', 'normal', 2);
+    expect(loadCupTrophies().sunrise?.normal).toBe(1);
+  });
+
+  it('tracks cups and cpu levels independently', () => {
+    saveCupTrophy('sunrise', 'easy', 3);
+    saveCupTrophy('sunrise', 'hard', 1);
+    saveCupTrophy('extreme', 'normal', 2);
+    expect(loadCupTrophies()).toEqual({ sunrise: { easy: 3, hard: 1 }, extreme: { normal: 2 } });
+  });
+
+  it('rejects ranks other than 1, 2 and 3', () => {
+    for (const rank of [0, 4, 8, -1, 1.5, Number.NaN, Infinity, '1' as unknown as number, null as unknown as number]) {
+      saveCupTrophy('sunrise', 'normal', rank);
+    }
+    expect(loadCupTrophies()).toEqual({});
+    expect(store.has(KEY)).toBe(false);
+  });
+
+  it('does not overwrite existing trophies when getItem throws transiently', () => {
+    saveCupTrophy('sunrise', 'normal', 2);
+    const setItem = vi.fn((k: string, v: string) => { store.set(k, v); });
+    vi.stubGlobal('localStorage', {
+      getItem: () => { throw new Error('transient'); },
+      setItem,
+      removeItem: (k: string) => { store.delete(k); },
+    });
+    expect(() => saveCupTrophy('horizon', 'easy', 1)).not.toThrow();
+    expect(setItem).not.toHaveBeenCalled();
+    expect(JSON.parse(store.get(KEY)!)).toEqual({ sunrise: { normal: 2 } });
+  });
+
+  it('rejects unknown cups and cpu levels', () => {
+    saveCupTrophy('nope', 'normal', 1);
+    saveCupTrophy('sunrise', 'insane' as never, 1);
+    saveCupTrophy('__proto__', 'normal', 1);
+    expect(loadCupTrophies()).toEqual({});
+  });
+
+  it('treats corrupt JSON and wrong shapes as empty and drops invalid entries', () => {
+    for (const raw of ['{', 'null', '[]', '3', '"x"']) {
+      store.set(KEY, raw);
+      expect(loadCupTrophies()).toEqual({});
+    }
+    store.set(KEY, JSON.stringify({
+      sunrise: { normal: 1, easy: 4, hard: 'gold' }, bogus: { normal: 1 }, horizon: [1, 2], zenith: { insane: 1, hard: 2 },
+    }));
+    expect(loadCupTrophies()).toEqual({ sunrise: { normal: 1 }, zenith: { hard: 2 } });
+    saveCupTrophy('sunrise', 'hard', 3);
+    expect(loadCupTrophies().sunrise).toEqual({ normal: 1, hard: 3 });
+  });
+
+  it('survives localStorage throwing on read and write', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => { throw new Error('denied'); },
+      setItem: () => { throw new Error('denied'); },
+    });
+    expect(loadCupTrophies()).toEqual({});
+    expect(() => saveCupTrophy('sunrise', 'normal', 1)).not.toThrow();
+  });
+
+  it('survives a missing localStorage', () => {
+    vi.stubGlobal('localStorage', undefined);
+    expect(loadCupTrophies()).toEqual({});
+    expect(() => saveCupTrophy('sunrise', 'normal', 1)).not.toThrow();
+    expect(loadKartClass()).toBe('balanced');
+  });
+});
+
+describe('storage kart class', () => {
+  it('defaults to balanced and round-trips every class', () => {
+    expect(loadKartClass()).toBe('balanced');
+    for (const value of ['speed', 'accel', 'handling', 'balanced'] as const) {
+      saveKartClass(value);
+      expect(loadKartClass()).toBe(value);
+    }
+  });
+
+  it('falls back to balanced for corrupt values and ignores invalid saves', () => {
+    for (const value of ['', 'SPEED', 'turbo', 'null', '{}']) {
+      store.set('pocket-circuit.kart-class.v1', value);
+      expect(loadKartClass()).toBe('balanced');
+    }
+    saveKartClass('speed');
+    saveKartClass('turbo' as never);
+    expect(loadKartClass()).toBe('speed');
+  });
+
+  it('survives localStorage throwing', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => { throw new Error('denied'); },
+      setItem: () => { throw new Error('denied'); },
+    });
+    expect(loadKartClass()).toBe('balanced');
+    expect(() => saveKartClass('accel')).not.toThrow();
   });
 });

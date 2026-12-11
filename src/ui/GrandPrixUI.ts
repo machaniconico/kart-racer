@@ -1,6 +1,7 @@
-import { CUPS, isComplete, nextTrack, standings } from '../gp/grandPrix';
+import { CUPS, finalRank, isComplete, nextTrack, standings } from '../gp/grandPrix';
 import type { GrandPrix, StandingRow } from '../gp/grandPrix';
 import { TRACKS } from '../sim/tracks';
+import { TROPHY_LABELS, trophyBadgeSvg } from './badges';
 import './gp.css';
 
 export interface GrandPrixUICallbacks {
@@ -36,6 +37,9 @@ export class GrandPrixUI {
   private readonly cup = element('h2', 'standings-cup');
   private readonly progress = element('p', 'standings-progress');
   private readonly nextCourse = element('p', 'standings-next-course');
+  private readonly trophy = element('p', 'standings-trophy');
+  private readonly trophyBadge = element('span', 'standings-trophy-badge');
+  private readonly trophyText = element('span', 'standings-trophy-text');
   private readonly podium = element('div', 'standings-podium');
   private readonly list = element('ol', 'standings-list');
   private readonly next = element('button', 'primary-button', '次のレースへ');
@@ -53,6 +57,10 @@ export class GrandPrixUI {
     this.cup.id = 'gp-cup';
     this.progress.id = 'gp-progress';
     this.nextCourse.id = 'gp-next-course';
+    this.trophy.id = 'gp-trophy';
+    this.trophy.hidden = true;
+    this.trophyBadge.setAttribute('aria-hidden', 'true');
+    this.trophy.append(this.trophyBadge, this.trophyText);
     this.list.setAttribute('aria-label', '総合順位');
     this.next.id = 'gp-next';
     this.next.type = 'button';
@@ -61,14 +69,15 @@ export class GrandPrixUI {
     this.next.addEventListener('click', this.onNext);
 
     const header = element('header', 'standings-heading');
-    header.append(this.progress, this.cup, this.nextCourse);
+    header.append(this.progress, this.cup, this.nextCourse, this.trophy);
     const content = element('div', 'standings-content');
     content.append(header, this.podium, this.list, this.next);
     this.screen.append(content);
     root.append(this.screen);
   }
 
-  render(gp: GrandPrix, localKartId: number): void {
+  /** showTrophy is false for auto-run GPs, whose trophies are never saved. */
+  render(gp: GrandPrix, localKartId: number, showTrophy = true): void {
     this.stopMotion();
     this.counters = [];
     const complete = isComplete(gp);
@@ -80,6 +89,7 @@ export class GrandPrixUI {
     this.nextCourse.textContent = trackId === null ? '' : `NEXT · ${TRACKS[trackId].name}`;
     this.nextCourse.hidden = trackId === null;
     this.next.textContent = complete ? 'タイトルへ' : '次のレースへ';
+    this.renderTrophy(gp, localKartId, showTrophy);
 
     this.podium.replaceChildren();
     if (complete) {
@@ -98,6 +108,16 @@ export class GrandPrixUI {
     }
 
     this.list.replaceChildren(...rows.map((row, index) => this.standing(row, index, localKartId)));
+  }
+
+  /** Final result only: a gold / silver / bronze badge when the local kart placed 1st to 3rd overall. */
+  private renderTrophy(gp: GrandPrix, localKartId: number, show: boolean): void {
+    const rank = show ? finalRank(gp, localKartId) : null;
+    const earned = rank === 1 || rank === 2 || rank === 3 ? rank : null;
+    this.trophy.hidden = earned === null;
+    this.trophy.dataset.rank = earned === null ? '' : String(earned);
+    (this.trophyBadge as HTMLElement & { innerHTML: string }).innerHTML = earned === null ? '' : trophyBadgeSvg(earned);
+    this.trophyText.textContent = earned === null ? '' : `${TROPHY_LABELS[earned]}獲得 · CPU ${gp.cpuLevel.toUpperCase()}`;
   }
 
   show(): void {

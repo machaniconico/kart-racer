@@ -2,6 +2,7 @@ import './style.css';
 import { AudioEngine } from './audio/AudioEngine';
 import { Controls } from './input/Controls';
 import { GhostPlayer } from './ghost/player';
+import { computeTaDeltaSec, totalDistance } from './ui/taDelta';
 import { CHECKPOINT_INTERVAL, GhostRecorder } from './ghost/record';
 import { loadBestLap, loadGhost, saveBestLap, saveGhost } from './ghost/storage';
 import { GuestSession } from './net/guestSession';
@@ -13,18 +14,20 @@ import { GameRenderer } from './render/GameRenderer';
 import { kartRotationZ } from './render/kartRoll';
 import { captureRenderSnapshot } from './render/snapshot';
 import type { RenderSnapshot } from './render/snapshot';
-import { createGrandPrix, CUPS, isComplete, nextTrack, recordRace, standings } from './gp/grandPrix';
+import { createGrandPrix, CUPS, finalRank, isComplete, nextTrack, recordRace, standings } from './gp/grandPrix';
+import { evaluateTaMedal } from './gp/medals';
+import type { TaMedal } from './gp/medals';
 import type { GrandPrix } from './gp/grandPrix';
 import { createRace, FIXED_DT, getAIInput, getTrack, projectToTrack, rollAt, sampleTrack, slopeAt, stepRace, surfaceHeightAt, TRACK_IDS } from './sim';
 import { widthAt } from './sim/corridor';
 import { DEFAULT_LAPS, isLapCount } from './sim/laps';
-import { isCpuLevel } from './sim';
-import type { CpuLevel, InputFrame, InputSource, RaceState, TrackId } from './sim';
+import { isCpuLevel, isKartClass } from './sim';
+import type { CpuLevel, InputFrame, InputSource, KartClass, RacerSpec, RaceState, TrackId } from './sim';
 import { GameUI } from './ui/GameUI';
 import type { PlayMode } from './ui/GameUI';
 import { GrandPrixUI } from './ui/GrandPrixUI';
 import { LobbyUI } from './ui/LobbyUI';
-import { loadBest, loadCpuLevel, loadMuted, loadSensitivity, loadSteerAssist, saveBest, saveCpuLevel, saveMuted, saveSensitivity, saveSteerAssist } from './storage';
+import { loadAutoAccelerate, loadBest, loadCpuLevel, loadCupTrophies, loadKartClass, loadMuted, loadSensitivity, loadSteerAssist, saveAutoAccelerate, saveBest, saveCpuLevel, saveCupTrophy, saveKartClass, saveMuted, saveSensitivity, saveSteerAssist } from './storage';
 
 const root = document.querySelector<HTMLDivElement>('#app')!;
 const ui = new GameUI(root, 0);
@@ -83,6 +86,9 @@ let playMode: PlayMode = 'race';
 let cpuLevel: CpuLevel = loadCpuLevel();
 ui.setCpuLevel(cpuLevel);
 let cupId: string = CUPS[0].id;
+let kartClass: KartClass = loadKartClass();
+ui.setKartClass(kartClass);
+ui.setCupTrophies(loadCupTrophies(), cpuLevel);
 /** The Grand Prix in progress; only in memory, so a reload or return to title discards it. */
 let gp: GrandPrix | null = null;
 const gpUi = new GrandPrixUI(root, { onNext: gpNext });
@@ -95,11 +101,60 @@ ui.setSensitivity(sensitivity);
 const savedAssist = loadSteerAssist();
 if (savedAssist !== null) controls.setSteerAssist(savedAssist);
 ui.setSteerAssist(controls.steerAssist);
-root.addEventListener('input-device-change', () => ui.setSteerAssist(controls.steerAssist));
+const savedAutoAccel = loadAutoAccelerate();
+if (savedAutoAccel !== null) controls.setAutoAcceleratePreference(savedAutoAccel);
+ui.setAutoAccelerate(controls.autoAccelerate);
+let autoRun = false;
+let usedAutoRun = false;
+ui.setAutoRun(autoRun);
+root.addEventListener('input-device-change', () => {
+  ui.setSteerAssist(controls.steerAssist);
+  ui.setAutoAccelerate(controls.autoAccelerate);
+});
+root.addEventListener('auto-accelerate-change', () => {
+  ui.setAutoAccelerate(controls.autoAccelerate);
+  saveAutoAccelerate(controls.autoAccelerate);
+});
+
+function setAutoRun(enabled: boolean): void {
+  if (mode !== 'solo' || screen !== 'title') return;
+  autoRun = enabled;
+  ui.setAutoRun(enabled);
+}
 
 function seed(): number {
   try { return crypto.getRandomValues(new Uint32Array(1))[0]; }
   catch { return Date.now() >>> 0; }
+}
+
+/** Slot 0 (the player) carries the selected kart class; balanced keeps the legacy default roster untouched. */
+function playerRacers(): RacerSpec[] | undefined {
+  return kartClass === 'balanced' ? undefined : [{ name: 'YOU', color: 0xffbf38, human: true, kartClass }];
+}
+
+function setKartClass(next: string): void {
+  if (screen !== 'title' || fatal || !isKartClass(next)) return;
+  kartClass = next;
+  saveKartClass(next);
+  ui.setKartClass(next);
+}
+
+/** Title GP cup buttons: trophies earned at the selected CPU level. */
+function showCupTrophies(): void {
+  ui.setCupTrophies(loadCupTrophies(), cpuLevel);
+}
+
+let medalCache: { laps: number; medals: Partial<Record<TrackId, TaMedal>> } | null = null;
+/** Best time-attack medal per course for the selected lap count (ghost record times); cached until a new record is saved. */
+function taMedals(): Partial<Record<TrackId, TaMedal>> {
+  if (medalCache?.laps === soloLaps) return medalCache.medals;
+  const medals: Partial<Record<TrackId, TaMedal>> = {};
+  for (const id of TRACK_IDS) {
+    const medal = evaluateTaMedal(id, soloLaps, loadGhost(id, getTrack(id).def.layoutVersion ?? 1, soloLaps)?.time);
+    if (medal) medals[id] = medal;
+  }
+  medalCache = { laps: soloLaps, medals };
+  return medals;
 }
 
 let state = createRace(seed(), { trackId: course, laps: soloLaps, cpuLevel });
@@ -179,13 +234,13 @@ function start(): void {
     gp = createGrandPrix(cupId, soloLaps, cpuLevel);
     clearTimeAttack();
     inputSources = soloSources;
-    launch(createRace(seed(), { trackId: nextTrack(gp)!, laps: soloLaps, cpuLevel }));
+    launch(createRace(seed(), { trackId: nextTrack(gp)!, laps: soloLaps, cpuLevel, racers: playerRacers() }));
   } else if (playMode === 'timeattack') {
     gp = null;
     const raceSeed = seed();
-    const next = createRace(raceSeed, { trackId: course, laps: soloLaps, karts: 1, itemBoxes: false });
+    const next = createRace(raceSeed, { trackId: course, laps: soloLaps, karts: 1, itemBoxes: false, racers: playerRacers() });
     const layout = getTrack(course).def.layoutVersion ?? 1;
-    recorder = new GhostRecorder({ trackId: course, layout, laps: soloLaps, seed: raceSeed });
+    recorder = new GhostRecorder({ trackId: course, layout, laps: soloLaps, seed: raceSeed, kartClass });
     recorder.checkpoint(next.tick, next);
     lastCheckpointTick = next.tick;
     const record = loadGhost(course, layout, soloLaps);
@@ -206,7 +261,7 @@ function start(): void {
     gp = null;
     clearTimeAttack();
     inputSources = soloSources;
-    launch(createRace(seed(), { trackId: course, laps: soloLaps, cpuLevel }));
+    launch(createRace(seed(), { trackId: course, laps: soloLaps, cpuLevel, racers: playerRacers() }));
   }
 }
 
@@ -224,12 +279,13 @@ function showTimeAttackBest(): void {
   if (playMode !== 'timeattack') return;
   const layout = getTrack(course).def.layoutVersion ?? 1;
   ui.setTimeAttackBest(loadGhost(course, layout, soloLaps)?.time ?? null, loadBestLap(course, layout));
+  ui.setCourseMedals(taMedals());
 }
 
 /** Results -> Grand Prix standings. */
 function showStandings(): void {
   if (!gp || screen !== 'results' || fatal) return;
-  gpUi.render(gp, localId);
+  gpUi.render(gp, localId, !usedAutoRun);
   gpUi.show();
   ui.show('standings');
   screen = 'standings';
@@ -241,7 +297,7 @@ function gpNext(): void {
   const trackId = nextTrack(gp);
   if (isComplete(gp) || trackId === null) { title(); return; }
   gpUi.hide();
-  launch(createRace(seed(), { trackId, laps: gp.laps, cpuLevel: gp.cpuLevel }));
+  launch(createRace(seed(), { trackId, laps: gp.laps, cpuLevel: gp.cpuLevel, racers: playerRacers() }));
 }
 
 function launch(next: RaceState): void {
@@ -264,6 +320,7 @@ function launch(next: RaceState): void {
   if (mode !== 'solo') lobby.render((host ?? guest)?.roster ?? null, 'countdown');
   screen = 'race';
   paused = false;
+  usedAutoRun = mode === 'solo' && autoRun;
   ui.setPaused(false);
   ui.show('race');
   ui.update(state);
@@ -327,6 +384,7 @@ function title(): void {
   ui.setPaused(false);
   ui.setCourse(course, loadBest(course, getTrack(course).def.layoutVersion ?? 1, state.laps));
   showTimeAttackBest();
+  showCupTrophies();
   ui.show('title');
 }
 
@@ -368,6 +426,7 @@ function setCpuLevel(level: CpuLevel): void {
   cpuLevel = level;
   saveCpuLevel(level);
   ui.setCpuLevel(level);
+  showCupTrophies();
 }
 
 function setCup(id: string): void {
@@ -388,11 +447,16 @@ function finish(): void {
     return;
   }
   const previousBest = loadBest(state.trackId, getTrack(state.trackId).def.layoutVersion ?? 1, state.laps);
-  // Online races never update the personal best.
-  const isRecord = mode === 'solo' && time !== null && (previousBest === null || time < previousBest);
+  // Online and auto-run races never update the personal best.
+  const isRecord = mode === 'solo' && !usedAutoRun && time !== null && (previousBest === null || time < previousBest);
   if (isRecord) saveBest(state.trackId, time, getTrack(state.trackId).def.layoutVersion ?? 1, state.laps);
   if (mode !== 'solo') lobby.render((host ?? guest)?.roster ?? null, 'results');
-  if (gp && mode === 'solo') gp = recordRace(gp, state);
+  if (gp && mode === 'solo') {
+    gp = recordRace(gp, state);
+    // Trophies need a finished cup with the player 1st to 3rd; auto-run (CPU driving) never counts.
+    const rank = finalRank(gp, localId);
+    if (!usedAutoRun && rank !== null && rank <= 3) saveCupTrophy(gp.cupId, gp.cpuLevel, rank);
+  }
   ui.showResults(state, isRecord ? time : previousBest, isRecord);
   ui.show('results');
 }
@@ -403,12 +467,12 @@ function finishTimeAttack(): void {
   const record = recorder!.finish(state);
   recorder = null;
   const previousBest = loadGhost(state.trackId, layout, state.laps)?.time ?? null;
-  const isRecord = record !== null && (previousBest === null || record.time < previousBest);
-  if (isRecord) saveGhost(record);
+  const isRecord = !usedAutoRun && record !== null && (previousBest === null || record.time < previousBest);
+  if (isRecord) { saveGhost(record); medalCache = null; }
   const lapTimes = state.karts[0]!.lapTimes;
   const lap = lapTimes.length > 0 ? Math.min(...lapTimes) : null;
   const previousLap = loadBestLap(state.trackId, layout);
-  const isLapRecord = lap !== null && (previousLap === null || lap < previousLap);
+  const isLapRecord = !usedAutoRun && lap !== null && (previousLap === null || lap < previousLap);
   if (isLapRecord) saveBestLap(state.trackId, layout, lap);
   ui.showResults(state, isRecord ? record.time : previousBest, isRecord, { bestLap: isLapRecord ? lap : previousLap, isLapRecord });
 }
@@ -511,6 +575,15 @@ function stepOnce(inputs: InputFrame[]): void {
   }
   // Every tick: HostSession counts ticks to schedule snapshots.
   if (mode === 'host') host?.afterTick(state);
+}
+
+/** Time attack: player vs ghost race progress (start-line aware, like sim raceProgress), in seconds at the current speed. */
+function taDelta(): number | null {
+  const player = state.karts[0];
+  const ghostKart = ghost?.state.karts[0];
+  if (!ghost || !ghostKart || !player || ghost.diverged || ghost.finished || state.phase !== 'racing') return null;
+  const length = getTrack(state.trackId).length;
+  return computeTaDeltaSec(totalDistance(player, length), totalDistance(ghostKart, length), player.speed);
 }
 
 async function loadTransport(): Promise<Transport> {
@@ -748,6 +821,10 @@ root.querySelector('#cup-select')?.addEventListener('change', (event) => {
   if (event.target instanceof HTMLInputElement) setCup(event.target.value);
 });
 
+root.querySelector('#kart-class-select')?.addEventListener('change', (event) => {
+  if (event.target instanceof HTMLInputElement) setKartClass(event.target.value);
+});
+
 root.querySelector('#cpu-select')?.addEventListener('change', (event) => {
   if (event.target instanceof HTMLInputElement) setCpuLevel(event.target.value as CpuLevel);
 });
@@ -778,6 +855,19 @@ for (const id of ['assist-title', 'assist-pause']) {
   });
 }
 
+for (const id of ['auto-accel-title', 'auto-accel-pause']) {
+  root.querySelector(`#${id}`)?.addEventListener('change', (event) => {
+    const enabled = (event.target as HTMLInputElement).checked;
+    controls.setAutoAcceleratePreference(enabled);
+    ui.setAutoAccelerate(enabled);
+    saveAutoAccelerate(enabled);
+  });
+}
+
+root.querySelector('#autorun-title')?.addEventListener('change', (event) => {
+  setAutoRun((event.target as HTMLInputElement).checked);
+});
+
 for (const id of ['sens-title', 'sens-pause']) {
   root.querySelector(`#${id}`)?.addEventListener('input', (event) => {
     sensitivity = Number((event.target as HTMLInputElement).value);
@@ -801,8 +891,29 @@ ui.canvas.addEventListener('webglcontextlost', (event) => {
   fail('3D 表示が中断されました。再読み込みして、もう一度レースをはじめてください。');
 });
 
+function handleGamepadMenu(): void {
+  const menu = controls.pollGamepadMenu();
+  if (fatal) return;
+  if (screen === 'title') {
+    if (menu.pause) start();
+  } else if (screen === 'race') {
+    if (menu.pause) pause(!(paused || leaving));
+    else if ((paused || leaving) && (menu.confirm || menu.cancel)) pause(false);
+  } else if (screen === 'results') {
+    if (menu.confirm || menu.pause) {
+      if (mode === 'host') rematch();
+      else if (mode === 'solo') { if (gp) showStandings(); else start(); }
+    } else if (menu.cancel) {
+      exitToTitle();
+    }
+  } else if (screen === 'standings') {
+    if (menu.confirm || menu.pause) gpNext();
+  }
+}
+
 function frame(now: number): void {
   if (disposed) return;
+  handleGamepadMenu();
   perf?.sample(now);
   if (frameGapLast !== null) frameGapMax = Math.max(frameGapMax, now - frameGapLast);
   frameGapLast = now;
@@ -842,7 +953,8 @@ function frame(now: number): void {
     while (accumulator >= FIXED_DT && state.phase !== 'finished') {
       if (!stepped) { respawned = new Set(); ghostRespawned = false; stepped = true; }
       previous = captureRenderSnapshot(state);
-      const inputs: InputFrame[] = state.karts.map((kart) => inputSources[kart.id].sample(state, kart.id));
+      const inputs: InputFrame[] = state.karts.map((kart) =>
+        mode === 'solo' && autoRun && kart.id === 0 ? getAIInput(state, kart.id) : inputSources[kart.id].sample(state, kart.id));
       stepOnce(inputs);
       for (const event of state.events) if (event.type === 'fall') respawned.add(event.kartId);
       audio.playEvents(state.events);
@@ -852,6 +964,7 @@ function frame(now: number): void {
     if (stepped) respawnedFor = previous;
     audio.update(state);
     ui.update(state);
+    ui.setTaDelta(taDelta());
     if (state.phase === 'finished') finish();
   } else {
     host?.frame(); // Keeps RTT probes running in the lobby and results.
@@ -915,6 +1028,8 @@ function createDebugBridge() {
     selectCourse,
     get playMode() { return playMode; },
     get cpuLevel() { return cpuLevel; },
+    get autoRun() { return autoRun; },
+    setAutoRun,
     get ghost() {
       return ghost && {
         active: !ghost.diverged && !ghost.finished, diverged: ghost.diverged, tick: ghost.state.tick,

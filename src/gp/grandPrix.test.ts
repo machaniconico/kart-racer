@@ -4,7 +4,7 @@ import { getRank } from '../sim/laps';
 import { createRace, stepRace } from '../sim/race';
 import { TRACK_IDS } from '../sim/tracks';
 import type { RaceState, TrackId } from '../sim/types';
-import { CUPS, GP_POINTS, createGrandPrix, isComplete, nextTrack, recordRace, standings } from './grandPrix';
+import { CUPS, GP_POINTS, createGrandPrix, finalRank, isComplete, nextTrack, recordRace, standings } from './grandPrix';
 import type { GrandPrix } from './grandPrix';
 
 const IDS = [0, 1, 2, 3, 4, 5, 6, 7];
@@ -206,5 +206,34 @@ describe('Grand Prix', () => {
       kartId: kart.id, name: kart.name, color: kart.color,
       points: GP_POINTS[position], lastPosition: position + 1, gained: GP_POINTS[position],
     })));
+  });
+});
+
+describe('finalRank', () => {
+  function completed(order: number[]): GrandPrix {
+    let gp = createGrandPrix('sunrise', 1, 'normal');
+    for (const trackId of CUPS[0]!.tracks) gp = recordRace(gp, finalRace(trackId, order));
+    return gp;
+  }
+
+  it('is null until the cup is complete', () => {
+    let gp = createGrandPrix('sunrise', 1, 'normal');
+    expect(finalRank(gp, 0)).toBeNull();
+    gp = recordRace(gp, finalRace(CUPS[0]!.tracks[0]!));
+    expect(finalRank(gp, 0)).toBeNull();
+  });
+
+  it('returns the one-based standings position of a kart in a finished cup', () => {
+    const gp = completed([3, 0, 1, 2, 4, 5, 6, 7]);
+    expect(finalRank(gp, 3)).toBe(1);
+    expect(finalRank(gp, 0)).toBe(2);
+    expect(finalRank(gp, 1)).toBe(3);
+    expect(finalRank(gp, 7)).toBe(8);
+  });
+
+  it('is null for an unknown kart id', () => {
+    const gp = completed(IDS);
+    expect(finalRank(gp, 99)).toBeNull();
+    expect(finalRank(gp, Number.NaN)).toBeNull();
   });
 });

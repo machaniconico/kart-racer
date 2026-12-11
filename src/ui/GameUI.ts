@@ -1,15 +1,24 @@
 import { DEFAULT_LAPS, LAP_CHOICES, getRank } from '../sim/laps';
-import { getFinishTimeRemaining, isRaceTimedOut } from '../sim/race';
+import { getFinishTimeRemaining, isRaceTimedOut, windAt } from '../sim/race';
 import { getTrack, TRACK_IDS } from '../sim/tracks';
 import { sampleTrack } from '../sim/track';
 import { CPU_LEVELS } from '../sim/types';
 import type { CpuLevel, ItemType, KartState, RaceEvent, RaceState, Track, TrackId } from '../sim/types';
 import { CUPS } from '../gp/grandPrix';
+import type { Cup } from '../gp/grandPrix';
+import { evaluateTaMedal, nextMedalTarget } from '../gp/medals';
+import type { TaMedal } from '../gp/medals';
+import { isKartClass } from '../sim/kartClasses';
+import type { KartClass } from '../sim/kartClasses';
+import { kartClassBarsHtml, kartClassOptions, MEDAL_LABELS, medalBadgeSvg, TROPHY_LABELS, trophyBadgeSvg } from './badges';
+import { COURSE_META } from './courseMeta';
 import { ROULETTE_TIME } from '../sim/items';
 import { emptyItemIcon as emptyItem, icon, itemColors, itemIcon, itemName, itemShortName, createRouletteView, rouletteStripHtml, stepRoulette, ROULETTE_SETTLE } from './itemIcons';
 import { createInkOverlay, update as updateInkOverlay } from './inkOverlay';
 import { startConfetti } from './confetti';
 import './finish.css';
+import { detectRearThreat, rearThreatLabel, REAR_WARN_FLASH } from './rearThreat';
+import { bannerForEvents, formatTaDelta, taDeltaTone } from './taDelta';
 
 type Screen = 'title' | 'lobby' | 'race' | 'results' | 'standings';
 export type PlayMode = 'race' | 'gp' | 'timeattack';
@@ -42,7 +51,11 @@ export function courseNumber(trackId: string): string {
   return index < 0 ? '--' : String(index + 1).padStart(2, '0');
 }
 
-export const courseOptions = TRACK_IDS.map((id, index) => `<label class="course-option"><input type="radio" name="course" value="${id}" aria-label="${courseNumber(id)} ${getTrack(id).def.name}"${index === 0 ? ' checked' : ''}><span aria-hidden="true">${courseNumber(id)}</span></label>`).join('');
+export function courseLabel(trackId: TrackId): string {
+  return `${courseNumber(trackId)} ${getTrack(trackId).def.name}`;
+}
+
+export const courseOptions = TRACK_IDS.map((id, index) => `<label class="course-option"><input type="radio" name="course" value="${id}" aria-label="${courseLabel(id)}"${index === 0 ? ' checked' : ''}><span aria-hidden="true">${courseNumber(id)}</span><i class="medal-badge" data-track="${id}" hidden aria-hidden="true"></i></label>`).join('');
 
 const MODES: readonly { value: PlayMode; label: string }[] = [
   { value: 'race', label: 'レース' }, { value: 'gp', label: 'グランプリ' }, { value: 'timeattack', label: 'タイムアタック' },
@@ -52,8 +65,11 @@ const radio = (cls: string, name: string, value: string, label: string, checked:
   `<label class="${cls}"><input type="radio" name="${name}" value="${value}" aria-label="${label}"${checked ? ' checked' : ''}><span>${label}</span></label>`;
 
 export const modeOptions = MODES.map(({ value, label }) => radio('mode-option', 'mode', value, label, value === 'race')).join('');
-export const cupOptions = CUPS.map((cup, index) => radio('cup-option', 'cup', cup.id,
-  `${cup.name} ${courseNumber(cup.tracks[0])}–${courseNumber(cup.tracks[cup.tracks.length - 1])}`, index === 0)).join('');
+export function cupLabel(cup: Cup): string {
+  return `${cup.name} ${courseNumber(cup.tracks[0])}–${courseNumber(cup.tracks[cup.tracks.length - 1])}`;
+}
+export const cupOptions = CUPS.map((cup, index) => radio('cup-option', 'cup', cup.id, cupLabel(cup), index === 0)
+  .replace(/<\/label>$/, `<i class="trophy-badge" data-cup="${cup.id}" hidden aria-hidden="true"></i></label>`)).join('');
 export const cpuOptions = CPU_LEVELS.map(level => radio('cpu-option', 'cpu', level, CPU_LABELS[level], level === 'normal')).join('');
 
 /** Time-attack records show milliseconds, e.g. 1:02.345. */
@@ -89,6 +105,7 @@ export class GameUI {
   /** Online rooms may race without item boxes; the item HUD then stays hidden. */
   private itemsEnabled = true;
   private courseId: TrackId = TRACK_IDS[0];
+  private courseMedals: Partial<Record<TrackId, TaMedal>> = {};
   private paused = false;
   private previousFocus: HTMLElement | null = null;
   private lastItem: ItemType | null | undefined;
@@ -100,6 +117,11 @@ export class GameUI {
   private mapOffsetZ = 0;
 
   private inkMounted = false;
+  /** Laps of the current race, for the final-lap banner (set by update). */
+  private raceLaps = DEFAULT_LAPS;
+  /** performance.now() deadline of the race banner; 0 = none. */
+  private bannerUntil = 0;
+  private lastThreatKey = '';
   /** Local kart's roulette presentation; decorative only, never fed back into the sim. */
   private readonly roulette = createRouletteView();
   /** Running 120 ms confirm animations; cancelled if reduced motion turns on mid-settle. */
@@ -119,6 +141,7 @@ export class GameUI {
       <header class="topbar">
         <div class="wordmark"><span class="flag-mark" aria-hidden="true"></span><span>POCKET CIRCUIT<span class="wordmark-edition">THE LITTLE RACING CLUB</span></span></div>
         <div class="utility-buttons">
+          <span id="autorun-badge" class="autorun-badge race-only solo-only" role="status" hidden><span class="autorun-dot" aria-hidden="true"></span>AUTO RUN</span>
           <button id="mute" class="utility-button sound-button" type="button" aria-label="サウンドをミュート" aria-pressed="false">${volume}<span id="sound-label">SOUND ON</span></button>
           <button id="pause-race" class="utility-button race-only" type="button" aria-label="一時停止">${pauseIcon}</button>
         </div>
@@ -131,17 +154,20 @@ export class GameUI {
           <p class="title-tagline">曲がれ。風になれ。</p>
           <p class="title-description">丘を越えて、カーブを抜けて。<br>7台のライバルと、小さな冒険。</p>
           <button id="start-race" class="primary-button start-button" type="button"><span>レースをはじめる</span>${arrow}</button>
+          <fieldset id="kart-class-select" class="kart-class-select"><legend>KART</legend><div class="kart-class-options">${kartClassOptions}</div><div id="kart-class-bars" class="kart-class-bars" data-kart-class="balanced" aria-label="カート性能">${kartClassBarsHtml('balanced')}</div></fieldset>
           <label class="sens-setting touch-only"><span class="sens-name">ステア感度</span><input id="sens-title" class="sens-slider" type="range" min="1" max="5" step="1" value="3" aria-label="ステア感度（左: ゆるやか、右: 敏感）"><output class="sens-value">3</output></label>
           <label class="assist-setting"><span>ハンドルアシスト</span><input id="assist-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
+          <label class="assist-setting"><span>自動アクセル</span><input id="auto-accel-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
+          <label class="assist-setting solo-only"><span>オートラン（AI運転）</span><input id="autorun-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
           <div class="title-record"><span>PERSONAL BEST</span><strong id="title-best">まだ記録はありません</strong></div>
         </div>
         <aside class="title-help" aria-label="操作方法">
           <p class="help-heading">MAKE YOUR FIRST MOVE</p>
-          <div class="keyboard-help"><p><span><kbd>WASD</kbd><span class="or-text">/</span><kbd>↑ ← ↓ →</kbd></span><span>走る・曲がる</span></p><p><kbd>SPACE</kbd><span>ドリフト</span></p><p><span><kbd>SHIFT</kbd><span class="or-text">/</span><kbd>E</kbd></span><span>アイテム</span></p></div>
+          <div class="keyboard-help"><p><span><kbd>WASD</kbd><span class="or-text">/</span><kbd>↑ ← ↓ →</kbd></span><span>走る・曲がる</span></p><p><kbd>SPACE</kbd><span>ドリフト</span></p><p><span><kbd>SHIFT</kbd><span class="or-text">/</span><kbd>E</kbd></span><span>アイテム</span></p><p class="gamepad-help"><span><kbd>PAD</kbd></span><span>スティック / A・RT / X / RB・LB・Y / START</span></p></div>
           <p class="touch-help">左手で曲がる。右手でドリフト。<br>アクセルは自動でも、手動でも。</p>
           <p class="drift-tip">ドリフトをためて、離すとターボ。</p>
         </aside>
-        <footer class="course-strip"><div><span id="course-index" class="course-index">01</span><span><small>THE CIRCUIT</small><strong id="course-name">${initialCourse}</strong></span></div><div class="course-picker"><small aria-hidden="true">SELECT COURSE</small><div id="course-select" class="course-select" role="radiogroup" aria-label="コースを選ぶ">${courseOptions}</div><fieldset id="laps-select" class="laps-select"><legend>周回数</legend><div class="laps-options">${LAP_CHOICES.map(n => `<label class="laps-option"><input type="radio" name="solo-laps" value="${n}"${n === DEFAULT_LAPS ? ' checked' : ''}><span>${n} 周</span></label>`).join('')}</div></fieldset><div class="title-options"><fieldset id="mode-select" class="laps-select option-select"><legend>モード</legend><div class="laps-options">${modeOptions}</div></fieldset><fieldset id="cup-select" class="laps-select option-select" hidden><legend>カップ</legend><div class="laps-options">${cupOptions}</div></fieldset><fieldset id="cpu-select" class="laps-select option-select"><legend>CPU</legend><div class="laps-options">${cpuOptions}</div></fieldset></div></div><div><small>ON THE GRID</small><strong>8 RACERS</strong></div><div><small>TO THE FINISH</small><strong id="title-laps">${DEFAULT_LAPS} LAPS</strong></div><span class="course-footnote">A FRESH LITTLE ESCAPE.</span></footer>
+        <footer class="course-strip"><div><span id="course-index" class="course-index">01</span><span><small>THE CIRCUIT</small><strong id="course-name">${initialCourse}</strong><span id="course-traits" class="course-traits"></span></span></div><div class="course-picker"><small aria-hidden="true">SELECT COURSE</small><div id="course-select" class="course-select" role="radiogroup" aria-label="コースを選ぶ">${courseOptions}</div><fieldset id="laps-select" class="laps-select"><legend>周回数</legend><div class="laps-options">${LAP_CHOICES.map(n => `<label class="laps-option"><input type="radio" name="solo-laps" value="${n}"${n === DEFAULT_LAPS ? ' checked' : ''}><span>${n} 周</span></label>`).join('')}</div></fieldset><div class="title-options"><fieldset id="mode-select" class="laps-select option-select"><legend>モード</legend><div class="laps-options">${modeOptions}</div></fieldset><fieldset id="cup-select" class="laps-select option-select" hidden><legend>カップ</legend><div class="laps-options">${cupOptions}</div></fieldset><fieldset id="cpu-select" class="laps-select option-select"><legend>CPU</legend><div class="laps-options">${cpuOptions}</div></fieldset></div></div><div><small>ON THE GRID</small><strong>8 RACERS</strong></div><div><small>TO THE FINISH</small><strong id="title-laps">${DEFAULT_LAPS} LAPS</strong></div><span class="course-footnote">A FRESH LITTLE ESCAPE.</span></footer>
       </section>
 
       <section id="lobby-screen" class="screen lobby-screen" aria-label="ロビー" hidden></section>
@@ -151,7 +177,10 @@ export class GameUI {
         <div class="race-times"><div><span>TOTAL</span><strong id="total-time">00:00.00</strong></div><div><span>LAP</span><strong id="lap-time">00:00.00</strong></div><div class="best-lap-line"><span>BEST LAP</span><strong id="best-lap">—</strong></div></div>
         <div id="item-display" class="item-display"><div id="item-hud-icon" class="item-icon">${emptyItem}</div><div><span class="hud-eyebrow">YOUR ITEM</span><strong id="item-name">ボックスを取ろう</strong><span class="item-key"><kbd>SHIFT</kbd> / <kbd>E</kbd> で使う</span></div></div>
         <div id="countdown-display" class="countdown-display" role="status" aria-live="polite" hidden>3</div>
-        <div class="race-notices"><p id="finish-countdown" class="finish-countdown" role="timer" hidden></p><p id="wrong-way" class="wrong-way" role="status" hidden>↶ 逆走しています</p><p id="race-status" class="race-status" hidden></p><p id="net-status" class="race-status" role="status" hidden></p></div>
+        <div class="race-notices"><p id="finish-countdown" class="finish-countdown" role="timer" hidden></p><p id="wrong-way" class="wrong-way" role="status" hidden>↶ 逆走しています</p><p id="wind-notice" class="race-status wind-notice" role="status" hidden></p><p id="race-status" class="race-status" hidden></p><p id="net-status" class="race-status" role="status" hidden></p></div>
+        <p id="race-banner" class="race-banner" role="status" hidden></p>
+        <p id="ta-delta" class="ta-delta" role="status" aria-label="ゴーストとの差" hidden></p>
+        <p id="rear-threat" class="rear-threat-badge" role="status" hidden></p>
         <p id="item-announce" class="item-announce" role="status" aria-live="polite"></p>
         <div class="speed-display"><strong id="speed-value">0</strong><span>km/h</span><div id="drift-meter" class="drift-meter" data-stage="0"><div class="drift-meter-label"><span id="drift-label">MINI TURBO</span><span class="drift-levels">Ⅰ / Ⅱ</span></div><div class="drift-track"><div id="drift-fill" class="drift-fill"></div><i class="drift-threshold"></i></div></div></div>
         <div class="minimap"><span id="minimap-course">${initialCourse}</span><canvas id="minimap-canvas" width="360" height="256" aria-label="コース全体図。明るい枠のマーカーがあなたです。"></canvas><span class="map-you"><i></i>YOU</span></div>
@@ -164,14 +193,14 @@ export class GameUI {
       <section id="results-screen" class="screen results-screen" aria-labelledby="results-heading" hidden>
         <div class="results-content">
           <div class="results-heading-row"><div><span id="results-course" class="eyebrow">${initialCourse} · ${DEFAULT_LAPS} LAPS</span><h2 id="results-heading">FINISH!</h2></div><span id="result-position" class="result-position">1<span>位</span></span></div>
-          <div class="finish-summary"><div><span>YOUR TIME</span><strong id="finish-time">00:00.00</strong></div><span id="new-record" class="record-badge" hidden>NEW BEST!</span><span id="best-lap-record" class="record-badge" hidden>BEST LAP!</span><div class="finish-best"><span>PERSONAL BEST</span><strong id="finish-best">—</strong></div></div>
+          <div class="finish-summary"><div><span>YOUR TIME</span><strong id="finish-time">00:00.00</strong></div><span id="new-record" class="record-badge" hidden>NEW BEST!</span><div id="ta-medal" class="ta-medal" data-medal="" hidden><span id="ta-medal-badge" class="ta-medal-badge"></span><div><strong id="ta-medal-name">NO MEDAL</strong><small id="ta-medal-next"></small></div></div><span id="best-lap-record" class="record-badge" hidden>BEST LAP!</span><div class="finish-best"><span>PERSONAL BEST</span><strong id="finish-best">—</strong></div></div>
           <ol id="leaderboard" class="leaderboard" aria-label="レース順位"></ol>
           <p id="result-laps" class="result-laps"></p>
           <div class="result-actions"><button id="retry-race" class="primary-button" type="button"><span id="retry-label">もう一度走る</span>${arrow}</button><button id="back-title" class="secondary-button" type="button">タイトルへ</button></div>
         </div>
       </section>
 
-      <section id="pause-dialog" class="modal-overlay" hidden><div class="pause-content" role="dialog" aria-modal="true" aria-labelledby="pause-heading"><span id="pause-eyebrow" class="eyebrow">TAKE A BREATHER</span><h2 id="pause-heading">ひとやすみ。</h2><p id="pause-message">レースはここで待っています。</p><label class="sens-setting touch-only"><span class="sens-name">ステア感度</span><input id="sens-pause" class="sens-slider" type="range" min="1" max="5" step="1" value="3" aria-label="ステア感度（左: ゆるやか、右: 敏感）"><output class="sens-value">3</output></label><label class="assist-setting"><span>ハンドルアシスト</span><input id="assist-pause" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label><button id="resume-race" class="primary-button" type="button"><span id="resume-label">レースをつづける</span>${arrow}</button><button id="quit-race" class="secondary-button" type="button">タイトルへ戻る</button><span class="pause-shortcut"><kbd>ESC</kbd> で<span id="pause-shortcut-label">再開</span></span></div></section>
+      <section id="pause-dialog" class="modal-overlay" hidden><div class="pause-content" role="dialog" aria-modal="true" aria-labelledby="pause-heading"><span id="pause-eyebrow" class="eyebrow">TAKE A BREATHER</span><h2 id="pause-heading">ひとやすみ。</h2><p id="pause-message">レースはここで待っています。</p><label class="sens-setting touch-only"><span class="sens-name">ステア感度</span><input id="sens-pause" class="sens-slider" type="range" min="1" max="5" step="1" value="3" aria-label="ステア感度（左: ゆるやか、右: 敏感）"><output class="sens-value">3</output></label><label class="assist-setting"><span>ハンドルアシスト</span><input id="assist-pause" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label><label class="assist-setting"><span>自動アクセル</span><input id="auto-accel-pause" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label><button id="resume-race" class="primary-button" type="button"><span id="resume-label">レースをつづける</span>${arrow}</button><button id="quit-race" class="secondary-button" type="button">タイトルへ戻る</button><span class="pause-shortcut"><kbd>ESC</kbd> / <kbd>START</kbd> で<span id="pause-shortcut-label">再開</span></span></div></section>
       <section id="net-dialog" class="modal-overlay error-overlay" hidden><div class="pause-content" role="alertdialog" aria-modal="true" aria-labelledby="net-heading"><span class="eyebrow">CONNECTION LOST</span><h2 id="net-heading">接続が切れました</h2><p id="net-message"></p><button id="net-dialog-ok" class="primary-button" type="button">タイトルへ戻る</button></div></section>
       <p id="host-notice" class="host-notice" role="note" hidden>ホスト中 · この画面を閉じたり切り替えたりしないでください</p>
       <section id="error-dialog" class="modal-overlay error-overlay" hidden><div class="pause-content" role="alertdialog" aria-modal="true" aria-labelledby="error-heading"><span class="eyebrow">A SMALL PIT STOP</span><h2 id="error-heading">スタートできませんでした</h2><p id="error-message"></p><button id="reload-page" class="primary-button" type="button">ページを再読み込み</button></div></section>
@@ -229,6 +258,11 @@ export class GameUI {
       this.lastMapTick = -1;
       this.resetRoulette();
       this.get('countdown-display').dataset.count = '';
+      this.bannerUntil = 0;
+      this.lastThreatKey = '';
+      this.get('race-banner').hidden = true;
+      this.get('rear-threat').hidden = true;
+      this.get('ta-delta').hidden = true;
       this.canvas.focus({ preventScroll: true });
     } else if (screen !== 'lobby' && screen !== 'standings') {
       requestAnimationFrame(() => {
@@ -263,6 +297,42 @@ export class GameUI {
    */
   noteEvents(events: readonly RaceEvent[]): void {
     if (events.some(event => event.type === 'boost' && event.value === 2 && event.kartId === this.localKartId)) this.rocketStart = true;
+    const banner = bannerForEvents(events, this.localKartId, this.raceLaps);
+    if (banner) this.showBanner(banner.text, banner.ms);
+  }
+
+  /** Lightweight DOM banner (final lap / trick boost / slipstream); static under reduced motion. */
+  private showBanner(text: string, ms: number): void {
+    const banner = this.get('race-banner');
+    banner.hidden = false;
+    banner.textContent = text;
+    // Restart the pop animation for back-to-back banners.
+    banner.classList.remove('is-pop');
+    void banner.offsetWidth;
+    banner.classList.toggle('is-pop', true);
+    this.bannerUntil = performance.now() + ms;
+  }
+
+  /** Time attack: live gap to the ghost (negative = ahead); null hides it. */
+  setTaDelta(deltaSec: number | null): void {
+    const el = this.get('ta-delta');
+    el.hidden = deltaSec === null;
+    if (deltaSec === null) return;
+    this.text('ta-delta', formatTaDelta(deltaSec));
+    el.dataset.tone = taDeltaTone(deltaSec);
+  }
+
+  private updateRearThreat(state: RaceState): void {
+    const badge = this.get('rear-threat');
+    const threat = detectRearThreat(state, this.localKartId);
+    badge.hidden = threat === null;
+    if (!threat) { this.lastThreatKey = ''; return; }
+    const urgent = threat.urgency > REAR_WARN_FLASH;
+    const key = `${threat.kind}:${urgent}`;
+    if (key === this.lastThreatKey) return;
+    this.lastThreatKey = key;
+    badge.textContent = `⚠ ${rearThreatLabel(threat.kind)}`;
+    badge.classList.toggle('is-urgent', urgent);
   }
 
   setMode(mode: Mode, localKartId = 0): void {
@@ -302,6 +372,74 @@ export class GameUI {
     if (this.root.dataset.mode !== 'host') this.text('retry-label', this.retryLabel());
     if (mode === 'gp') this.showCupStrip(this.get('cup-select').querySelector<HTMLInputElement>('input:checked')?.value);
     else this.showCourseStrip(this.courseId);
+    this.renderCourseMedals();
+  }
+
+  /** Title kart class: radio state and the four mini stat bars. Unknown values read as balanced. */
+  setKartClass(kartClass: KartClass): void {
+    const value: KartClass = isKartClass(kartClass) ? kartClass : 'balanced';
+    for (const input of this.get('kart-class-select').querySelectorAll<HTMLInputElement>('input')) input.checked = input.value === value;
+    const bars = this.get('kart-class-bars');
+    bars.innerHTML = kartClassBarsHtml(value);
+    bars.dataset.kartClass = value;
+  }
+
+  /** GP cup buttons: the trophy earned at `level` (gold / silver / bronze); malformed data shows nothing. */
+  setCupTrophies(trophies: Readonly<Record<string, Partial<Record<CpuLevel, number>> | undefined>> | null | undefined, level: CpuLevel): void {
+    const table = trophies && typeof trophies === 'object' ? trophies : {};
+    for (const badge of this.get('cup-select').querySelectorAll<HTMLElement>('.trophy-badge')) {
+      const cupId = badge.dataset?.cup ?? '';
+      const cup = CUPS.find(candidate => candidate.id === cupId);
+      const byLevel = Object.prototype.hasOwnProperty.call(table, cupId) ? table[cupId] : undefined;
+      const rank = byLevel && typeof byLevel === 'object' && Object.prototype.hasOwnProperty.call(byLevel, level) ? byLevel[level] : undefined;
+      const valid = rank === 1 || rank === 2 || rank === 3 ? rank : null;
+      badge.hidden = valid === null;
+      badge.innerHTML = valid === null ? '' : trophyBadgeSvg(valid);
+      if (valid === null) delete badge.dataset.rank;
+      else badge.dataset.rank = String(valid);
+      badge.title = valid === null ? '' : TROPHY_LABELS[valid];
+      if (cup) {
+        badge.parentElement?.querySelector('input')?.setAttribute('aria-label',
+          valid === null ? cupLabel(cup) : `${cupLabel(cup)} ${TROPHY_LABELS[valid]}`);
+      }
+    }
+  }
+
+  /** Time-attack course buttons: best medal per course; only visible in time-attack mode. */
+  setCourseMedals(medals: Partial<Record<TrackId, TaMedal>> | null | undefined): void {
+    this.courseMedals = medals && typeof medals === 'object' ? medals : {};
+    this.renderCourseMedals();
+  }
+
+  private renderCourseMedals(): void {
+    const active = this.playMode === 'timeattack';
+    for (const badge of this.get('course-select').querySelectorAll<HTMLElement>('.medal-badge')) {
+      const trackId = badge.dataset?.track as TrackId | undefined;
+      if (!trackId) continue;
+      const raw = Object.prototype.hasOwnProperty.call(this.courseMedals, trackId) ? this.courseMedals[trackId] : undefined;
+      const medal = raw === 'gold' || raw === 'silver' || raw === 'bronze' ? raw : null;
+      const shown = active && medal !== null;
+      badge.hidden = !shown;
+      badge.innerHTML = shown ? medalBadgeSvg(medal) : '';
+      if (shown) badge.dataset.medal = medal;
+      else delete badge.dataset.medal;
+      badge.title = shown ? MEDAL_LABELS[medal] : '';
+      badge.parentElement?.querySelector('input')?.setAttribute('aria-label',
+        shown ? `${courseLabel(trackId)} ${MEDAL_LABELS[medal]}メダル` : courseLabel(trackId));
+    }
+  }
+
+  /** Results medal block: the medal the best time earns and the next target (time attack only). */
+  private showMedalResult(state: RaceState, best: number | null, timeAttack: boolean): void {
+    const box = this.get('ta-medal');
+    box.hidden = !timeAttack;
+    if (!timeAttack) return;
+    const medal = evaluateTaMedal(state.trackId, state.laps, best);
+    const next = nextMedalTarget(state.trackId, state.laps, best);
+    box.dataset.medal = medal ?? '';
+    this.get('ta-medal-badge').innerHTML = medal ? medalBadgeSvg(medal) : '';
+    this.text('ta-medal-name', medal ? MEDAL_LABELS[medal] : 'NO MEDAL');
+    this.text('ta-medal-next', next ? `NEXT · ${MEDAL_LABELS[next.medal]} ${formatPreciseTime(next.time)}` : medal ? '全メダル獲得！' : '');
   }
 
   /** false hides the item HUD (no boxes, so no roulette); solo always restores true. */
@@ -323,11 +461,14 @@ export class GameUI {
     const cup = CUPS.find(candidate => candidate.id === cupId) ?? CUPS[0];
     this.text('course-index', 'GP');
     this.text('course-name', `${cup.name} · ${cup.tracks.length} RACES`);
+    this.text('course-traits', cup.tracks.map(id => getTrack(id).def.name).join(' → '));
   }
 
   private showCourseStrip(trackId: TrackId): void {
     this.text('course-index', courseNumber(trackId));
     this.text('course-name', getTrack(trackId).def.name);
+    const meta = COURSE_META[trackId];
+    this.text('course-traits', `${meta.tags.join(' · ')} — ${meta.summary}`);
   }
 
   /** Time-attack personal best on the title: total and best lap. */
@@ -376,6 +517,12 @@ export class GameUI {
     }
     updateInkOverlay(player?.effects.inkTime ?? 0);
     if (!player) return;
+    this.raceLaps = state.laps;
+    if (this.bannerUntil > 0 && performance.now() >= this.bannerUntil) {
+      this.bannerUntil = 0;
+      this.get('race-banner').hidden = true;
+    }
+    this.updateRearThreat(state);
     this.setCourseLabels(state.trackId);
     this.text('position-value', String(getRank(state, this.localKartId)));
     this.text('position-total', `/ ${state.karts.length}`);
@@ -398,6 +545,14 @@ export class GameUI {
     this.text('finish-countdown', remaining === null ? '' : `レース終了まで ${Math.ceil(remaining)}秒`);
     this.get('wrong-way').hidden = !player.wrongWay && player.lapValid;
     this.text('wrong-way', player.wrongWay ? '↶ 逆走しています' : 'コースアウト · この周回は無効です');
+    const wind = state.phase === 'racing' ? windAt(getTrack(state.trackId), state.time) : 0;
+    const windNotice = this.get('wind-notice');
+    if (Math.abs(wind) >= 0.45) {
+      windNotice.hidden = false;
+      this.text('wind-notice', wind > 0 ? 'CROSSWIND ⇢' : '⇠ CROSSWIND');
+    } else {
+      windNotice.hidden = true;
+    }
     const status = this.get('race-status');
     // Countdown boostTime is the start-dash hold accumulator, not a boost.
     const boosting = state.phase === 'racing' && player.boostTime > 0;
@@ -536,6 +691,7 @@ export class GameUI {
     positionEl.dataset.ordinal = ordinal(rank);
     this.text('finish-time', didFinish ? formatTime(player.finishTime!) : 'DNF');
     this.text('finish-best', best === null ? '—' : timeAttack ? formatPreciseTime(best) : formatTime(best));
+    this.showMedalResult(state, best, timeAttack);
     this.get('new-record').hidden = !isRecord || !didFinish;
     const list = this.get('leaderboard');
     this.motionAnims = [];
@@ -611,6 +767,15 @@ export class GameUI {
 
   setSteerAssist(enabled: boolean): void {
     for (const id of ['assist-title', 'assist-pause']) this.get<HTMLInputElement>(id).checked = enabled;
+  }
+
+  setAutoAccelerate(enabled: boolean): void {
+    for (const id of ['auto-accel-title', 'auto-accel-pause']) this.get<HTMLInputElement>(id).checked = enabled;
+  }
+
+  setAutoRun(enabled: boolean): void {
+    this.get<HTMLInputElement>('autorun-title').checked = enabled;
+    this.get('autorun-badge').hidden = !enabled;
   }
 
   setSensitivity(level: number): void {

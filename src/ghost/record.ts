@@ -1,3 +1,4 @@
+import type { KartClass } from '../sim/kartClasses';
 import type { InputFrame, RaceState, TrackId } from '../sim/types';
 import { encodeFrames, quantizeInput } from './codec';
 
@@ -16,9 +17,11 @@ export interface GhostRecord {
   ticks: number;
   frames: string;
   checkpoints: { tick: number; distance: number }[];
+  /** Stored only for non-balanced karts; omitted means balanced (legacy ghosts). */
+  kartClass?: KartClass;
 }
 
-type RecordingOptions = Pick<GhostRecord, 'trackId' | 'layout' | 'laps' | 'seed'>;
+type RecordingOptions = Pick<GhostRecord, 'trackId' | 'layout' | 'laps' | 'seed' | 'kartClass'>;
 
 export class GhostRecorder {
   private readonly options: RecordingOptions;
@@ -28,7 +31,8 @@ export class GhostRecorder {
 
   /** seed is the original createRace argument, not the sim's advancing PRNG state. */
   constructor(options: RecordingOptions) {
-    this.options = { ...options };
+    const { kartClass, ...rest } = options;
+    this.options = kartClass === undefined || kartClass === 'balanced' ? rest : { ...rest, kartClass };
   }
 
   /** Call once per stepRace, including countdown, and simulate the returned input. */

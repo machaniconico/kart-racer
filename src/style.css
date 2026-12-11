@@ -39,10 +39,13 @@ kbd { font-family: inherit; font-size: 10px; font-weight: 650; display: inline-f
 .utility-button { min-width: 44px; height: 44px; padding: 10px 12px; display: inline-flex; align-items: center; justify-content: center; gap: 9px; border: 1px solid #ffffff4d; border-radius: 6px; background: #173d3599; transition: background 150ms; }
 .utility-button:hover { background: #173d35dd; }
 .sound-button span { font-size: 9px; font-weight: 750; letter-spacing: 1px; }
+.autorun-badge { height: 44px; padding: 0 12px; align-items: center; gap: 8px; border: 1px solid var(--lime); border-radius: 6px; background: var(--lime); color: var(--ink); font-size: 9px; font-weight: 800; letter-spacing: 1px; pointer-events: none; }
+.autorun-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px #102b2433; flex-shrink: 0; }
 .sound-cross, .is-muted .sound-wave { display: none; }
 .is-muted .sound-cross { display: initial; }
 .race-only { display: none; }
 [data-screen="race"] .race-only { display: inline-flex; }
+[data-mode="host"] .solo-only, [data-mode="guest"] .solo-only { display: none !important; }
 [data-screen="race"] .topbar { top: 24px; left: 24px; right: 24px; justify-content: flex-end; }
 [data-screen="race"] .wordmark, [data-screen="results"] .wordmark { visibility: hidden; }
 
@@ -78,6 +81,8 @@ h1 span { color: var(--lime); }
 .course-strip > div:first-child > span:last-child { display: flex; flex-direction: column; gap: 6px; }
 .course-strip small { font-size: 7px; font-weight: 650; letter-spacing: 1.4px; color: #ffffffb0; }
 .course-strip strong { font-size: 12px; font-weight: 750; letter-spacing: 1px; }
+.course-traits { display: block; max-width: 280px; font-size: 10px; line-height: 1.4; color: var(--lime); opacity: .92; }
+.wind-notice { background: #143b49d9; border: 1px solid #8fe8ff66; color: #dcf6ff; }
 .course-select { display: grid; grid-template-columns: repeat(8, 44px); gap: 6px; }
 .laps-select { min-width: 0; margin: 0; padding: 0; border: 0; }
 .laps-select legend { margin-bottom: 4px; font-size: 10px; font-weight: 700; }
@@ -486,12 +491,12 @@ h1 span { color: var(--lime); }
 }
 
 /* Driving settings (title + pause) */
-.assist-setting { display: flex; align-items: center; gap: 10px; min-height: 44px; max-width: 330px; font-size: 11px; font-weight: 700; cursor: pointer; }
+.assist-setting { display: flex; align-items: center; gap: 10px; min-height: 36px; max-width: 330px; font-size: 11px; font-weight: 700; cursor: pointer; }
 .assist-setting input { width: 20px; height: 20px; margin-left: auto; accent-color: var(--lime); cursor: pointer; }
 .assist-status { width: 3ch; }
 .assist-status::after { content: 'OFF'; }
 .assist-setting input:checked + .assist-status::after { content: 'ON'; }
-.pause-content .assist-setting { margin-bottom: 12px; }
+.pause-content .assist-setting { margin-bottom: 6px; }
 .pause-content .assist-setting input { accent-color: #2f7d5b; }
 .assist-setting input:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
 @media (max-height: 420px) {
@@ -561,4 +566,76 @@ h1 span { color: var(--lime); }
   .course-strip { position: relative; left: auto; right: auto; bottom: auto; flex-wrap: wrap; gap: 14px 34px; margin-top: 16px; }
   .course-picker { max-width: 100%; }
   .title-options { gap: 4px 14px; }
+}
+
+/* Phase 3 HUD: rear threat badge, race banner, time-attack delta (DOM/CSS only, no WebGL cost) */
+.rear-threat-badge { position: absolute; left: 50%; bottom: 128px; transform: translateX(-50%); z-index: 3; padding: 6px 14px; border-radius: 999px; background: #ffb43ae6; border: 2px solid #fff; color: var(--ink); font-size: 13px; font-weight: 900; letter-spacing: 2px; white-space: nowrap; pointer-events: none; box-shadow: 0 3px 0 #173d35; }
+.rear-threat-badge.is-urgent { background: #e8454dee; color: #fff; animation: rear-threat-blink .32s steps(2, jump-none) infinite alternate; }
+@keyframes rear-threat-blink { from { opacity: 1; } to { opacity: .35; } }
+.race-banner { position: absolute; left: 50%; top: 17%; transform: translateX(-50%); z-index: 3; padding: 8px 22px; border-radius: 6px; background: var(--lime); color: var(--ink); border: 2px solid #fff; font-size: 26px; font-weight: 950; font-style: italic; letter-spacing: 3px; white-space: nowrap; pointer-events: none; box-shadow: 0 4px 0 #173d35; }
+.race-banner.is-pop { animation: race-banner-pop .28s ease-out; }
+@keyframes race-banner-pop { from { transform: translateX(-50%) scale(1.5); opacity: 0; } to { transform: translateX(-50%) scale(1); opacity: 1; } }
+.ta-delta { position: absolute; left: 50%; top: 9%; transform: translateX(-50%); z-index: 3; padding: 4px 12px; border-radius: 5px; background: #173d35d9; border: 2px solid #ffffff99; color: #fff; font-size: 18px; font-weight: 850; font-variant-numeric: tabular-nums; letter-spacing: 1px; pointer-events: none; }
+.ta-delta[data-tone="ahead"] { color: #7dffa8; border-color: #7dffa8; }
+.ta-delta[data-tone="behind"] { color: #ff8b8b; border-color: #ff8b8b; }
+@media (max-height: 480px) and (orientation: landscape) {
+  .rear-threat-badge { bottom: 96px; padding: 4px 10px; font-size: 10px; letter-spacing: 1px; }
+  .race-banner { top: 15%; padding: 5px 14px; font-size: 17px; letter-spacing: 2px; }
+  .ta-delta { top: 8px; padding: 2px 9px; font-size: 13px; }
+}
+@media (max-width: 700px) and (orientation: portrait) {
+  .rear-threat-badge { bottom: 220px; font-size: 11px; }
+  .race-banner { top: 12%; font-size: 20px; padding: 6px 14px; }
+  .ta-delta { top: 7%; font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rear-threat-badge.is-urgent { animation: none; opacity: 1; }
+  .race-banner.is-pop { animation: none; }
+}
+
+/* Phase 4: kart class picker, GP trophy / TA medal badges (SVG + CSS only) */
+.kart-class-select { min-width: 0; max-width: 330px; margin: 12px 0 0; padding: 0; border: 0; }
+.kart-class-select legend { margin-bottom: 4px; padding: 0; font-size: 10px; font-weight: 700; letter-spacing: .8px; }
+.kart-class-options { display: flex; gap: 5px; }
+.kart-class-option { position: relative; flex: 1 1 0; min-width: 0; min-height: 40px; cursor: pointer; touch-action: manipulation; }
+.kart-class-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.kart-class-option span { display: grid; place-items: center; min-height: 40px; padding: 0 4px; border: 1px solid #ffffff60; border-radius: 5px; background: #173d35a6; font-size: 11px; font-weight: 800; white-space: nowrap; }
+.kart-class-option input:hover + span { background: #326957; }
+.kart-class-option input:checked + span { background: var(--lime); border-color: var(--lime); color: var(--ink); }
+.kart-class-option input:focus-visible + span { outline: 3px solid var(--lime); outline-offset: 2px; }
+.kart-class-bars { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px 8px; margin-top: 6px; }
+.kart-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kart-stat b { font-size: 8px; font-weight: 700; letter-spacing: .4px; color: #ffffffcc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kart-stat-track { display: block; height: 4px; border-radius: 2px; background: #ffffff33; overflow: hidden; }
+.kart-stat-track i { display: block; height: 100%; border-radius: 2px; background: var(--lime); }
+.trophy-badge, .medal-badge { position: absolute; top: -6px; right: -4px; z-index: 1; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #0f2c22e6; pointer-events: none; }
+.trophy-badge[hidden], .medal-badge[hidden] { display: none; }
+.trophy-badge svg, .medal-badge svg { width: 16px; height: 16px; }
+.ta-medal { display: flex; align-items: center; gap: 8px; }
+.ta-medal[hidden] { display: none; }
+.ta-medal-badge svg { width: 30px; height: 30px; }
+.ta-medal > div { display: flex; flex-direction: column; gap: 2px; }
+.ta-medal strong { font-size: 13px; font-weight: 900; letter-spacing: 1.2px; }
+.ta-medal small { font-size: 9px; font-weight: 650; color: #547465; font-variant-numeric: tabular-nums; }
+.ta-medal[data-medal="gold"] strong { color: #a9760c; }
+.ta-medal[data-medal="silver"] strong { color: #5d6b7a; }
+.ta-medal[data-medal="bronze"] strong { color: #7d4416; }
+.standings-trophy { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; font-size: 12px; font-weight: 800; }
+.standings-trophy[hidden] { display: none; }
+.standings-trophy-badge svg { width: 26px; height: 26px; }
+@media (max-height: 480px) and (orientation: landscape) {
+  .kart-class-select { margin-top: 6px; max-width: 300px; }
+  .kart-class-select legend { margin-bottom: 2px; font-size: 8px; }
+  .kart-class-option, .kart-class-option span { min-height: 34px; }
+  .kart-class-option span { font-size: 10px; }
+  .kart-class-bars { margin-top: 4px; gap: 2px 6px; }
+  .kart-stat b { font-size: 7px; }
+  .kart-stat-track { height: 3px; }
+  .ta-medal-badge svg { width: 22px; height: 22px; }
+  .ta-medal strong { font-size: 10px; }
+  .ta-medal small { font-size: 7px; }
+}
+@media (max-width: 700px) and (orientation: portrait) {
+  .kart-class-select { max-width: 100%; margin-top: 10px; }
+  .kart-class-option span { font-size: 10px; }
 }

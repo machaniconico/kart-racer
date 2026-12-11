@@ -12,6 +12,7 @@ class ElementDouble extends EventTarget {
   className = '';
   hidden = false;
   title = '';
+  innerHTML = '';
   type = '';
   style = { backgroundColor: '' };
   dataset: Record<string, string> = {};
@@ -340,5 +341,38 @@ describe('Grand Prix stylesheet contracts', () => {
     expect(name).toMatch(/min-width:\s*0/);
     expect(name).toMatch(/overflow:\s*hidden/);
     expect(name).toMatch(/text-overflow:\s*ellipsis/);
+  });
+});
+
+describe('GrandPrixUI trophy banner', () => {
+  it('shows a trophy for the local kart finishing 1st to 3rd overall, with the cpu level', () => {
+    const { root, ui } = harness();
+    const trophy = root.querySelector('#gp-trophy');
+    expect(trophy.hidden).toBe(true);
+    // standings order of the 4-race fixture: kart 7, 0, 6, 1, ...
+    const expected: [number, string][] = [[7, '1'], [0, '2'], [6, '3']];
+    for (const [kartId, rank] of expected) {
+      ui.render(grandPrix(4), kartId);
+      expect(trophy.hidden).toBe(false);
+      expect(trophy.dataset.rank).toBe(rank);
+      expect(root.querySelector('.standings-trophy-badge').innerHTML).toContain('<svg');
+      expect(trophy.textContent).toContain('獲得 · CPU NORMAL');
+    }
+    expect(root.querySelector('.standings-trophy-text').textContent).toContain('銅トロフィー');
+  });
+
+  it('hides it for 4th or lower, mid-cup, and after reuse', () => {
+    const { root, ui } = harness();
+    const trophy = root.querySelector('#gp-trophy');
+    ui.render(grandPrix(4), 7);
+    expect(trophy.hidden).toBe(false);
+    ui.render(grandPrix(4), 1);
+    expect(trophy.hidden).toBe(true);
+    expect(root.querySelector('.standings-trophy-badge').innerHTML).toBe('');
+    ui.render(grandPrix(4), 7);
+    ui.render(grandPrix(2), 7);
+    expect(trophy.hidden).toBe(true);
+    ui.render(grandPrix(4), 99);
+    expect(trophy.hidden).toBe(true);
   });
 });

@@ -111,3 +111,10 @@ export function standings(gp: GrandPrix): StandingRow[] {
 export function isComplete(gp: GrandPrix): boolean {
   return gp.results.length === getCup(gp.cupId).tracks.length;
 }
+
+/** One-based overall placing of `kartId` once the cup is complete; null before that or for an unknown kart. */
+export function finalRank(gp: GrandPrix, kartId: number): number | null {
+  if (!isComplete(gp)) return null;
+  const index = standings(gp).findIndex(row => row.kartId === kartId);
+  return index < 0 ? null : index + 1;
+}

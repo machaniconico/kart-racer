@@ -5,7 +5,10 @@ const BEST_KEY_V4 = 'pocket-circuit.best.v4';
 const MUTE_KEY = 'pocket-circuit.muted.v1';
 const SENSITIVITY_KEY = 'pocket-circuit.steer-sensitivity.v1';
 const ASSIST_KEY = 'pocket-circuit.steer-assist.v1';
+const AUTO_ACCEL_KEY = 'pocket-circuit.auto-accelerate.v1';
 const CPU_LEVEL_KEY = 'pocket-circuit.cpu-level.v1';
+export const CUP_TROPHY_KEY = 'pocket-circuit.gp-trophy.v1';
+export const KART_CLASS_KEY = 'pocket-circuit.kart-class.v1';
 
 export const SENSITIVITY_MIN = 1;
 export const SENSITIVITY_MAX = 5;
@@ -184,6 +187,18 @@ export function saveSteerAssist(enabled: boolean): void {
   try { localStorage.setItem(ASSIST_KEY, String(enabled)); } catch { /* The setting still works for this session. */ }
 }
 
+/** null leaves the initial preference to the active input device. */
+export function loadAutoAccelerate(): boolean | null {
+  try {
+    const value = localStorage.getItem(AUTO_ACCEL_KEY);
+    return value === 'true' ? true : value === 'false' ? false : null;
+  } catch { return null; }
+}
+
+export function saveAutoAccelerate(enabled: boolean): void {
+  try { localStorage.setItem(AUTO_ACCEL_KEY, String(enabled)); } catch { /* The setting still works for this session. */ }
+}
+
 // Mirrors sim CpuLevel; kept local so storage stays independent of sim/.
 type CpuLevel = 'easy' | 'normal' | 'hard';
 const CPU_LEVEL_VALUES: readonly string[] = ['easy', 'normal', 'hard'];
@@ -197,4 +212,68 @@ export function loadCpuLevel(): CpuLevel {
 
 export function saveCpuLevel(level: CpuLevel): void {
   try { localStorage.setItem(CPU_LEVEL_KEY, level); } catch { /* The level still applies for this session. */ }
+}
+
+export type TrophyRank = 1 | 2 | 3;
+export type CupTrophies = Record<string, Partial<Record<CpuLevel, TrophyRank>>>;
+
+// Mirror grandPrix CUPS; kept local so storage stays independent of sim/ and gp/.
+const KNOWN_CUP_IDS: ReadonlySet<string> = new Set(['sunrise', 'horizon', 'zenith', 'eclipse', 'extreme']);
+
+function validTrophyRank(value: unknown): value is TrophyRank {
+  return value === 1 || value === 2 || value === 3;
+}
+
+function parseCupTrophies(raw: string | null): CupTrophies {
+  const out: CupTrophies = {};
+  if (raw === null) return out;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return out;
+    for (const [cupId, byLevel] of Object.entries(parsed)) {
+      if (!KNOWN_CUP_IDS.has(cupId) || !byLevel || typeof byLevel !== 'object' || Array.isArray(byLevel)) continue;
+      for (const [level, rank] of Object.entries(byLevel)) {
+        if (CPU_LEVEL_VALUES.includes(level) && validTrophyRank(rank)) {
+          (out[cupId] ??= {})[level as CpuLevel] = rank;
+        }
+      }
+    }
+  } catch { /* Corrupt JSON is treated as no trophies. */ }
+  return out;
+}
+
+/** Best GP placing (1-3) per cup and CPU level; corrupt data and storage errors yield an empty / partial record. */
+export function loadCupTrophies(): CupTrophies {
+  try { return parseCupTrophies(localStorage.getItem(CUP_TROPHY_KEY)); }
+  catch { return {}; }
+}
+
+/** Records a 1st-3rd GP placing; a worse or equal placing never overwrites a better one. */
+export function saveCupTrophy(cupId: string, cpuLevel: CpuLevel, rank: number): void {
+  if (!KNOWN_CUP_IDS.has(cupId) || !CPU_LEVEL_VALUES.includes(cpuLevel) || !validTrophyRank(rank)) return;
+  try {
+    // Read directly (not via loadCupTrophies, which swallows errors): a transient getItem failure must abort
+    // instead of overwriting existing trophies with an empty record.
+    const trophies = parseCupTrophies(localStorage.getItem(CUP_TROPHY_KEY));
+    const current = trophies[cupId]?.[cpuLevel];
+    if (current !== undefined && current <= rank) return;
+    (trophies[cupId] ??= {})[cpuLevel] = rank;
+    localStorage.setItem(CUP_TROPHY_KEY, JSON.stringify(trophies));
+  } catch { /* Private browsing can deny storage; the trophy is simply not kept. */ }
+}
+
+// Mirrors sim KartClass; kept local so storage stays independent of sim/.
+export type StoredKartClass = 'balanced' | 'speed' | 'accel' | 'handling';
+const KART_CLASS_VALUES: readonly string[] = ['balanced', 'speed', 'accel', 'handling'];
+
+export function loadKartClass(): StoredKartClass {
+  try {
+    const value = localStorage.getItem(KART_CLASS_KEY);
+    return value !== null && KART_CLASS_VALUES.includes(value) ? value as StoredKartClass : 'balanced';
+  } catch { return 'balanced'; }
+}
+
+export function saveKartClass(kartClass: StoredKartClass): void {
+  if (!KART_CLASS_VALUES.includes(kartClass)) return;
+  try { localStorage.setItem(KART_CLASS_KEY, kartClass); } catch { /* The class still applies for this session. */ }
 }

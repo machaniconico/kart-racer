@@ -1,3 +1,4 @@
+import { isKartClass } from '../sim/kartClasses';
 import { TRACK_IDS } from '../sim/tracks';
 import { decodeFrames } from './codec';
 import { CHECKPOINT_INTERVAL, GHOST_FORMAT, MAX_GHOST_TICKS } from './record';
@@ -47,6 +48,8 @@ function validGhost(value: unknown): value is GhostRecord {
     previousTick = checkpoint.tick;
   }
   decodeFrames(value.frames, value.ticks);
+  // An invalid kartClass is dropped (treated as balanced) rather than rejecting the whole ghost.
+  if ('kartClass' in value && (!isKartClass(value.kartClass) || value.kartClass === 'balanced')) delete value.kartClass;
   return true;
 }
 

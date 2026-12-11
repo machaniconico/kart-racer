@@ -18,7 +18,9 @@ vi.mock('../sim/tracks', async importOriginal => {
 const confetti = vi.hoisted(() => ({ start: vi.fn(() => vi.fn()) }));
 vi.mock('./confetti', () => ({ startConfetti: confetti.start }));
 
-import { COUNTDOWN_POP_MS, FINISH_SLIDE_MS, GO_FLASH_MS, RESULT_ROW_STAGGER_MS, courseNumber, courseOptions, cpuOptions, cupOptions, formatPreciseTime, GameUI, modeOptions } from './GameUI';
+import { COUNTDOWN_POP_MS, FINISH_SLIDE_MS, GO_FLASH_MS, RESULT_ROW_STAGGER_MS, courseNumber, courseOptions, cpuOptions, cupLabel, cupOptions, formatPreciseTime, GameUI, modeOptions } from './GameUI';
+import { evaluateTaMedal, medalTargets } from '../gp/medals';
+import { kartClassOptions } from './badges';
 import { CUPS } from '../gp/grandPrix';
 import { sampleTrack } from '../sim/track';
 import { createRouletteView } from './itemIcons';
@@ -280,15 +282,16 @@ function fakeEl(values: string[] = []): FakeEl {
     replaceChildren: () => undefined, append: () => undefined, className: '', style: {} };
   return el;
 }
-const IDS = ['cup-select', 'course-select', 'cpu-select', 'position-group', 'retry-label', 'course-index', 'course-name', 'title-best',
+const IDS = ['cup-select', 'course-select', 'cpu-select', 'position-group', 'retry-label', 'course-index', 'course-name', 'course-traits', 'wind-notice', 'title-best',
   'result-position', 'leaderboard', 'best-lap-record', 'results-heading', 'results-course', 'finish-time', 'finish-best', 'new-record', 'result-laps',
-  'back-title', 'retry-race', 'item-display'];
+  'back-title', 'retry-race', 'item-display', 'kart-class-select', 'kart-class-bars', 'ta-medal', 'ta-medal-badge', 'ta-medal-name', 'ta-medal-next'];
 function fakeUi() {
   const refs: Record<string, FakeEl> = Object.fromEntries(IDS.map(id => [id, fakeEl()]));
   refs['cup-select'] = fakeEl(CUPS.map(cup => cup.id));
   refs['cpu-select'] = fakeEl(['easy', 'normal', 'hard']);
   const root = fakeEl();
   const ui = Object.create(GameUI.prototype) as Record<string, unknown> & {
+    setKartClass(k: string): void; setCupTrophies(t: unknown, level: string): void; setCourseMedals(m: unknown): void;
     setPlayMode(m: string): void; setCpuLevel(l: string): void; setCup(c: string): void; setTimeAttackBest(t: number | null, b: number | null): void;
     setCourse(id: string, best: number | null): void; showResults(...args: unknown[]): void; show(s: string): void };
   Object.assign(ui, { refs, root, playMode: 'race', courseId: 'meadow', localKartId: 0, screen: 'title', paused: false, itemsEnabled: true,
@@ -405,6 +408,61 @@ describe('GameUI play modes', () => {
     ui.noteEvents(rocketEvent(1));
     update();
     expect(refs['race-status'].textContent).toBe('DASH!');
+  });
+
+  it('shows FINAL LAP! / TRICK BOOST! / SLIPSTREAM! banners for the local kart and hides them after their duration', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1000);
+      vi.stubGlobal('performance', { now: () => Date.now() });
+      const { ui, refs, state, update } = rocketUi();
+      Object.assign(state, { phase: 'racing', laps: 3 });
+      update();
+      ui.noteEvents([{ type: 'lap', kartId: 0, value: 2 }]);
+      expect(refs['race-banner'].hidden).toBe(false);
+      expect(refs['race-banner'].textContent).toBe('FINAL LAP!');
+      vi.setSystemTime(2700);
+      update();
+      expect(refs['race-banner'].hidden).toBe(false);
+      vi.setSystemTime(2900);
+      update();
+      expect(refs['race-banner'].hidden).toBe(true);
+      ui.noteEvents([{ type: 'boost', kartId: 1, value: 3 }]);
+      expect(refs['race-banner'].hidden).toBe(true);
+      ui.noteEvents([{ type: 'boost', kartId: 0, value: 4 }]);
+      expect(refs['race-banner'].textContent).toBe('SLIPSTREAM!');
+      vi.setSystemTime(3900);
+      update();
+      expect(refs['race-banner'].hidden).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('shows the time-attack ghost delta with a tone and hides it with null', () => {
+    const { ui, refs } = rocketUi();
+    ui.setTaDelta(-0.42);
+    expect(refs['ta-delta'].hidden).toBe(false);
+    expect(refs['ta-delta'].textContent).toBe('-0.42s');
+    expect(refs['ta-delta'].dataset['tone']).toBe('ahead');
+    ui.setTaDelta(0.18);
+    expect(refs['ta-delta'].textContent).toBe('+0.18s');
+    expect(refs['ta-delta'].dataset['tone']).toBe('behind');
+    ui.setTaDelta(null);
+    expect(refs['ta-delta'].hidden).toBe(true);
+  });
+
+  it('shows the rear threat badge for a hostile projectile behind the local kart and flashes when urgent', () => {
+    const { refs, state, kart, update } = rocketUi();
+    Object.assign(state, { phase: 'racing' });
+    update();
+    expect(refs['rear-threat'].hidden).toBe(true);
+    state.projectiles.push({ id: 90, kind: 'bomb', ownerId: 1, x: kart.x - Math.sin(kart.heading) * 8, y: kart.y,
+      z: kart.z - Math.cos(kart.heading) * 8, heading: kart.heading, life: 2, bounces: 0 });
+    update();
+    expect(refs['rear-threat'].hidden).toBe(false);
+    expect(refs['rear-threat'].textContent).toContain('BOMB');
+    state.projectiles.length = 0;
+    update();
+    expect(refs['rear-threat'].hidden).toBe(true);
   });
 
   it('cancels the running 120 ms settle animation when reduced motion turns on mid-settle', () => {
@@ -563,5 +621,152 @@ describe('GameUI B5 presentation', () => {
     expect(stopConfetti).toHaveBeenCalledTimes(1);
     expect((ui as Record<string, unknown>).motionAnims).toEqual([]);
     expect((ui as Record<string, unknown>).cancelConfetti).toBeNull();
+  });
+});
+
+
+interface BadgeDouble { hidden: boolean; innerHTML: string; title: string; dataset: Record<string, string>; attrs: Record<string, string>;
+  setAttribute(name: string, value: string): void; parentElement: { querySelector(): { setAttribute(name: string, value: string): void } } }
+function badgeDouble(key: 'cup' | 'track', id: string): BadgeDouble {
+  const input = { attrs: {} as Record<string, string>, setAttribute(name: string, value: string) { this.attrs[name] = value; } };
+  const badge: BadgeDouble & { input: typeof input } = { hidden: true, innerHTML: '', title: '', dataset: { [key]: id }, attrs: {}, input,
+    setAttribute(name: string, value: string) { this.attrs[name] = value; }, parentElement: { querySelector: () => input } };
+  return badge;
+}
+
+describe('GameUI kart class picker', () => {
+  it('ships four radios and updates radio state and mini bars on setKartClass', () => {
+    expect(kartClassOptions).toContain('name="kart-class"');
+    const { ui, refs } = fakeUi();
+    refs['kart-class-select'] = fakeEl(['balanced', 'speed', 'accel', 'handling']);
+    ui.setKartClass('speed');
+    expect(refs['kart-class-select'].inputs.map(input => input.checked)).toEqual([false, true, false, false]);
+    expect(refs['kart-class-bars'].innerHTML).toContain('data-stat="topSpeed"');
+    expect((refs['kart-class-bars'].innerHTML.match(/class="kart-stat"/g) ?? [])).toHaveLength(4);
+    const speedBars = refs['kart-class-bars'].innerHTML;
+    ui.setKartClass('handling');
+    expect(refs['kart-class-select'].inputs.map(input => input.checked)).toEqual([false, false, false, true]);
+    expect(refs['kart-class-bars'].innerHTML).not.toBe(speedBars);
+    expect(refs['kart-class-bars'].dataset.kartClass).toBe('handling');
+  });
+
+  it('falls back to balanced for an unknown class', () => {
+    const { ui, refs } = fakeUi();
+    refs['kart-class-select'] = fakeEl(['balanced', 'speed', 'accel', 'handling']);
+    ui.setKartClass('speed');
+    ui.setKartClass('turbo');
+    expect(refs['kart-class-select'].inputs.map(input => input.checked)).toEqual([true, false, false, false]);
+    expect(refs['kart-class-bars'].dataset.kartClass).toBe('balanced');
+  });
+});
+
+describe('GameUI GP cup trophy badges', () => {
+  function setup() {
+    const { ui, refs } = fakeUi();
+    const badges = CUPS.map(cup => badgeDouble('cup', cup.id));
+    const cups = fakeEl(CUPS.map(cup => cup.id));
+    cups.querySelectorAll = (() => badges) as never;
+    refs['cup-select'] = cups;
+    return { ui, badges };
+  }
+
+  it('shows the trophy earned at the current cpu level only', () => {
+    const { ui, badges } = setup();
+    ui.setCupTrophies({ sunrise: { normal: 1, hard: 3 }, horizon: { normal: 2 }, zenith: { easy: 1 } }, 'normal');
+    expect(badges.map(badge => badge.hidden)).toEqual([false, false, true, true, true]);
+    expect(badges.map(badge => badge.dataset.rank ?? '')).toEqual(['1', '2', '', '', '']);
+    expect(badges[0]!.innerHTML).toContain('<svg');
+    expect(badges[2]!.innerHTML).toBe('');
+    const sunrise = badges[0] as unknown as { parentElement: { querySelector(): { attrs: Record<string, string> } } };
+    expect(sunrise.parentElement.querySelector().attrs['aria-label']).toBe(`${cupLabel(CUPS[0]!)} 金トロフィー`);
+    ui.setCupTrophies({ sunrise: { normal: 1, hard: 3 } }, 'hard');
+    expect(badges.map(badge => badge.dataset.rank ?? '')).toEqual(['3', '', '', '', '']);
+    expect(sunrise.parentElement.querySelector().attrs['aria-label']).toBe(`${cupLabel(CUPS[0]!)} 銅トロフィー`);
+  });
+
+  it('clears badges and restores labels with empty or malformed trophy data', () => {
+    const { ui, badges } = setup();
+    ui.setCupTrophies({ sunrise: { normal: 1 } }, 'normal');
+    ui.setCupTrophies({}, 'normal');
+    expect(badges.every(badge => badge.hidden && badge.innerHTML === '')).toBe(true);
+    ui.setCupTrophies({ sunrise: { normal: 9 }, horizon: null, zenith: 'x' } as never, 'normal');
+    ui.setCupTrophies(null as never, 'bogus');
+    expect(badges.every(badge => badge.hidden)).toBe(true);
+    const sunrise = badges[0] as unknown as { parentElement: { querySelector(): { attrs: Record<string, string> } } };
+    expect(sunrise.parentElement.querySelector().attrs['aria-label']).toBe(cupLabel(CUPS[0]!));
+  });
+});
+
+describe('GameUI time-attack medals', () => {
+  it('badges course buttons only in time-attack mode and ignores junk medals', () => {
+    const { ui, refs } = fakeUi();
+    const badges = ['meadow', 'canyon', 'neon'].map(id => badgeDouble('track', id));
+    const select = fakeEl();
+    select.querySelectorAll = (() => badges) as never;
+    refs['course-select'] = select;
+    ui.setCourseMedals({ meadow: 'gold', canyon: 'bronze', neon: 'platinum' });
+    expect(badges.every(badge => badge.hidden)).toBe(true);
+    ui.setPlayMode('timeattack');
+    expect(badges.map(badge => badge.hidden)).toEqual([false, false, true]);
+    expect(badges.map(badge => badge.dataset.medal ?? '')).toEqual(['gold', 'bronze', '']);
+    ui.setPlayMode('race');
+    expect(badges.every(badge => badge.hidden)).toBe(true);
+    ui.setPlayMode('timeattack');
+    ui.setCourseMedals({});
+    expect(badges.every(badge => badge.hidden && badge.innerHTML === '')).toBe(true);
+    expect(() => ui.setCourseMedals(null)).not.toThrow();
+  });
+
+  function finishTa(best: number | null, laps = 3) {
+    const { ui, refs } = fakeUi();
+    Object.assign(ui, { results: fakeEl(), title: fakeEl(), lobby: fakeEl(), race: fakeEl(), reducedMotion: { matches: true } });
+    refs['result-position'] = { ...fakeEl(), animate: undefined } as never;
+    vi.stubGlobal('document', { createElement: () => ({ ...fakeEl(), append: () => undefined }) });
+    tracks.current = loopTrack();
+    (ui as unknown as { show(s: string): void }).show = () => undefined;
+    ui.setPlayMode('timeattack');
+    const state = createRace(1, { karts: 1, itemBoxes: false, laps });
+    state.trackId = 'meadow'; // the mocked getTrack returns a def without an id
+    state.karts[0]!.finishTime = best ?? 99999;
+    state.karts[0]!.lapTimes = [30];
+    ui.showResults(state, best, false);
+    return { refs, targets: medalTargets('meadow', laps) };
+  }
+
+  it('shows the earned medal and the next target on the results screen', () => {
+    const probe = finishTa(null);
+    const t = probe.targets;
+    const gold = finishTa(t.gold - 1);
+    expect(gold.refs['ta-medal'].hidden).toBe(false);
+    expect(gold.refs['ta-medal'].dataset.medal).toBe('gold');
+    expect(gold.refs['ta-medal-name'].textContent).toBe('GOLD');
+    expect(gold.refs['ta-medal-badge'].innerHTML).toContain('<svg');
+    expect(gold.refs['ta-medal-next'].textContent).toBe('全メダル獲得！');
+    const silver = finishTa(t.silver - 0.001);
+    expect(silver.refs['ta-medal-name'].textContent).toBe('SILVER');
+    expect(silver.refs['ta-medal-next'].textContent).toBe(`NEXT · GOLD ${formatPreciseTime(t.gold)}`);
+    const bronze = finishTa(t.bronze - 0.001);
+    expect(bronze.refs['ta-medal-next'].textContent).toBe(`NEXT · SILVER ${formatPreciseTime(t.silver)}`);
+    expect(evaluateTaMedal('meadow', 3, t.bronze - 0.001)).toBe('bronze');
+  });
+
+  it('shows no medal and the bronze target when the best is missing or too slow', () => {
+    const none = finishTa(null);
+    expect(none.refs['ta-medal-name'].textContent).toBe('NO MEDAL');
+    expect(none.refs['ta-medal'].dataset.medal).toBe('');
+    expect(none.refs['ta-medal-next'].textContent).toBe(`NEXT · BRONZE ${formatPreciseTime(none.targets.bronze)}`);
+    expect(none.refs['ta-medal-badge'].innerHTML).toBe('');
+  });
+
+  it('hides the medal block outside time attack', () => {
+    const { ui, refs } = fakeUi();
+    Object.assign(ui, { results: fakeEl(), title: fakeEl(), lobby: fakeEl(), race: fakeEl(), reducedMotion: { matches: true } });
+    vi.stubGlobal('document', { createElement: () => ({ ...fakeEl(), append: () => undefined }) });
+    tracks.current = loopTrack();
+    (ui as unknown as { show(s: string): void }).show = () => undefined;
+    const state = createRace(1, { karts: 2, itemBoxes: false });
+    state.karts.forEach(kart => { kart.finishTime = 60; kart.lapTimes = [20]; });
+    ui.showResults(state, 60, false);
+    expect(refs['ta-medal'].hidden).toBe(true);
   });
 });

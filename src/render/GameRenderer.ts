@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FIXED_DT, getTrack, projectToTrack, rollAt, sampleTrack, surfaceHeightAt } from '../sim';
+import { FIXED_DT, TRICK_ANIM_DURATION, getTrack, projectToTrack, rollAt, sampleTrack, surfaceHeightAt, windAt } from '../sim';
 import type { KartState, Pose, RaceEvent, RaceState, Track, TrackId } from '../sim';
 import { widthAt } from '../sim/corridor';
 import { surfaceAt } from '../sim/surfaces';
@@ -11,7 +11,9 @@ import type { RenderSnapshot } from './snapshot';
 import { kartRotationZ } from './kartRoll';
 import { BASE_FOV, boostFov, racingEffectsKart } from './cameraFov';
 import { SpeedLines, speedLineOpacity } from './speedLines';
+import { FRONT_WHEEL_INDICES, frontWheelYaw, slipstreamLineOpacity, trickPitchAngle } from './kartDetail';
 import { buildCourse, disposeObjectTree, type Course } from './course/buildCourse';
+import { AtmosphereSystem } from './course/atmosphere';
 import type { CourseTheme } from './course/CourseTheme';
 import { meadow } from './course/themes/meadow';
 import { canyon } from './course/themes/canyon';
@@ -157,6 +159,7 @@ export class GameRenderer {
   /** Time-attack ghost: a translucent copy of kart 0's body, outside the roster, minimap and shadows. */
   private ghost: { root: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[] } | null = null;
   private readonly course: Course;
+  private readonly atmosphere: AtmosphereSystem | null;
   private elapsed = 0;
   private cameraReady = false;
   private lastMode = '';
@@ -230,10 +233,12 @@ export class GameRenderer {
       return mesh;
     };
     this.dustMeshes = {
-      surface: makePool('surface-dust', SURFACE_DUST_CAPACITY, 0xd8caa8),
+      surface: makePool('surface-dust', SURFACE_DUST_CAPACITY, theme.colors.dust ?? 0xd8caa8),
       drift: makePool('drift-smoke', DRIFT_SMOKE_CAPACITY, 0xf0f0f0),
       marks: makePool('tire-marks', TIRE_MARK_CAPACITY, 0x1a1410, true),
     };
+    this.atmosphere = theme.atmosphere ? new AtmosphereSystem(theme.atmosphere) : null;
+    if (this.atmosphere) this.scene.add(this.atmosphere.points);
     this.resize();
   }
 
@@ -299,6 +304,7 @@ export class GameRenderer {
     const hubGeometry = new THREE.CylinderGeometry(0.19, 0.19, 0.38, 8);
     for (const x of [-1.02, 1.02]) for (const z of [-0.95, 0.94]) {
       const wheel = new THREE.Mesh(wheelGeometry, dark);
+      wheel.rotation.order = 'YXZ'; // yaw outermost: steering turns the axle, spin stays about the axle
       wheel.rotation.z = Math.PI / 2;
       wheel.position.set(x, 0.45, z);
       const hub = new THREE.Mesh(hubGeometry, ivory);
@@ -445,15 +451,14 @@ export class GameRenderer {
       const p = sampleTrack(this.track, kart.trackDistance);
       const next = sampleTrack(this.track, kart.trackDistance + 1);
       const slope = (next.y - p.y) * Math.cos(kart.heading - Math.atan2(p.tx, p.tz));
-      visual.body.rotation.x = -Math.atan(slope);
+      visual.body.rotation.x = -Math.atan(slope) + trickPitchAngle(kart.trickAnimTime, TRICK_ANIM_DURATION, this.reducedMotion);
       visual.body.rotation.z = -kart.steer * Math.min(kart.speed / 32, 1) * 0.075;
       visual.body.position.y = kart.hopTime > 0 ? Math.sin(Math.min(1, kart.hopTime / 0.35) * Math.PI) * 0.48 : 0;
       if (kart.spinTime > 0) visual.body.rotation.y = kart.spinTime * 14;
       else visual.body.rotation.y = kart.driftTime > 0 ? kart.driftDirection * 0.19 : 0;
-      for (const wheel of visual.wheels) {
-        wheel.rotation.x += kart.speed * dt / 0.43;
-        wheel.rotation.y = wheel.position.z > 0 ? kart.steer * 0.3 : 0;
-      }
+      for (const wheel of visual.wheels) wheel.rotation.x += kart.speed * dt / 0.43;
+      const wheelYaw = frontWheelYaw(kart.steer);
+      for (const index of FRONT_WHEEL_INDICES) visual.wheels[index]!.rotation.y = wheelYaw;
       const sinceHit = hitElapsed(visual.hit, kart.spinTime, respawned.has(kart.id), this.elapsed);
       visual.sparks.visible = kart.driftTime > 0.15 || sinceHit < HIT_SQUASH_TIME;
       if (visual.sparks.visible) {
@@ -582,12 +587,13 @@ export class GameRenderer {
       ? boostFov(this.camera.fov, { boostTime: player.boostTime, phase: state.phase, reducedMotion: this.reducedMotion }, dt)
       : BASE_FOV;
     if (fov !== this.camera.fov) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
-    this.speedLines.update(kicking && state.phase === 'racing' ? speedLineOpacity(player.speed, player.boostTime, this.reducedMotion) : 0);
+    this.speedLines.update(kicking && state.phase === 'racing' ? slipstreamLineOpacity(speedLineOpacity(player.speed, player.boostTime, this.reducedMotion), player.slipstreamTime, this.reducedMotion) : 0);
     this.course.sky.position.copy(this.camera.position);
     // Without a local kart (spectating, roster mismatch) the sun follows the camera target instead.
     const sunAnchor = playerVisual ? playerVisual.root.position : this.cameraTarget;
     this.sun.position.copy(sunAnchor).add(this.sunOffset);
     this.sun.target.position.copy(sunAnchor);
+    this.atmosphere?.update(sunAnchor, this.elapsed, windAt(this.track, state.time), this.reducedMotion);
     // Basic materials still have distinct instanced/opaque variants. A first drift also reveals
     // the existing sparks and boost flame; warm one representative of each without changing looks.
     const drivingWarmup = this.dustWarmed ? [] : this.kartVisuals.slice(0, 1)
@@ -708,6 +714,7 @@ export class GameRenderer {
     shared.forEach((object) => object.removeFromParent());
     this.entities.clear();
     this.course.dispose();
+    this.atmosphere?.dispose();
     this.speedLines.dispose();
     disposeObjectTree(this.scene);
     this.sun.dispose();

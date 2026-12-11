@@ -12,7 +12,10 @@ export class GhostPlayer {
   constructor(record: GhostRecord) {
     this.frames = decodeFrames(record.frames, record.ticks);
     this.checkpoints = new Map(record.checkpoints.map(({ tick, distance }) => [tick, distance]));
-    this.state = createRace(record.seed, { trackId: record.trackId, laps: record.laps, karts: 1, itemBoxes: false });
+    const racers = record.kartClass === undefined || record.kartClass === 'balanced'
+      ? undefined
+      : [{ name: 'YOU', color: 0xffbf38, human: true, kartClass: record.kartClass }];
+    this.state = createRace(record.seed, { trackId: record.trackId, laps: record.laps, karts: 1, itemBoxes: false, racers });
     this.checkCheckpoint();
   }
 

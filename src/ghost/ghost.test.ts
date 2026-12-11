@@ -233,6 +233,57 @@ describe('ghost recorder and deterministic playback', () => {
   });
 });
 
+describe('ghost kartClass reproduction', () => {
+  beforeEach(() => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+    });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  function recordLap(kartClass?: 'speed') {
+    const racers = kartClass ? [{ name: 'YOU', color: 0xffbf38, human: true, kartClass }] : undefined;
+    const sim = createRace(options.seed, { trackId: options.trackId, laps: 1, karts: 1, itemBoxes: false, racers });
+    const recorder = new GhostRecorder({ ...options, kartClass });
+    recorder.checkpoint(0, sim);
+    while (sim.phase !== 'finished' && sim.tick < MAX_GHOST_TICKS) {
+      stepRace(sim, [recorder.push(getAIInput(sim, 0))]);
+      recorder.checkpoint(sim.tick, sim);
+    }
+    return { sim, record: recorder.finish(sim)! };
+  }
+
+  it('replays a speed-class lap without divergence and with the same finish time', () => {
+    const { sim, record } = recordLap('speed');
+    expect(record.kartClass).toBe('speed');
+    const player = new GhostPlayer(record);
+    expect(player.state.karts[0]!.kartClass).toBe('speed');
+    for (let tick = 0; tick < record.ticks; tick++) player.step();
+    expect(player.finished).toBe(true);
+    expect(player.diverged).toBe(false);
+    expect(player.finishTime).toBe(sim.karts[0]!.finishTime);
+  });
+
+  it('omits kartClass for balanced records', () => {
+    const recorder = new GhostRecorder({ ...options, kartClass: 'balanced' });
+    const state = createRace(options.seed, { trackId: options.trackId, laps: 1, karts: 1, itemBoxes: false });
+    state.karts[0]!.finishTime = 1;
+    expect('kartClass' in recorder.finish(state)!).toBe(false);
+  });
+
+  it('round-trips speed through storage and ignores an invalid kartClass', () => {
+    const { record } = recordLap('speed');
+    saveGhost(record);
+    expect(loadGhost(options.trackId, options.layout, 1)?.kartClass).toBe('speed');
+    localStorage.setItem(GHOST_KEY, JSON.stringify({ meadow: { '1': { ...record, kartClass: 'turbo' } } }));
+    const loaded = loadGhost(options.trackId, options.layout, 1);
+    expect(loaded).not.toBeNull();
+    expect(loaded!.kartClass).toBeUndefined();
+  });
+});
+
 describe('ghost and best-lap persistence', () => {
   let store: Map<string, string>;
   beforeEach(() => {
