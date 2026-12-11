@@ -1,4 +1,5 @@
-import type { RaceEvent, RaceState } from '../sim/types';
+import type { RaceEvent, RaceState, TrackId } from '../sim/types';
+import { BgmSequencer } from './BgmSequencer';
 import { playFallSound, playHitSound, playItemEvent, playRouletteSound, type SoundKit } from './itemSounds';
 
 /** Small original WebAudio instruments; no audio files or network requests. */
@@ -18,6 +19,12 @@ export class AudioEngine {
   private active = false;
   private resumePending = false;
   private lastResumeAttempt = -Infinity;
+  private readonly bgm = new BgmSequencer();
+  private playingTrack: TrackId | null = null;
+  private race: RaceState | null = null;
+  private finalLapTriggered = false;
+  private prevDriftTime = 0;
+  private prevAirTime = 0;
 
   private readonly kit: SoundKit = {
     tone: (...args) => this.tone(...args),
@@ -59,6 +66,29 @@ export class AudioEngine {
       void this.context.resume().catch(() => {}).finally(() => { this.resumePending = false; });
     }
     const time = this.context.currentTime;
+    this.race = state;
+    if (state.phase !== 'racing') {
+      this.resetRaceCues();
+      this.stopBgm();
+    } else {
+      if (this.context.state === 'running') {
+        if (this.playingTrack !== state.trackId) {
+          this.bgm.start(this.context, this.master, state.trackId);
+          this.bgm.setFinalLap(this.finalLapTriggered);
+          this.playingTrack = state.trackId;
+        }
+        if (!this.muted) {
+          if (this.prevDriftTime < 0.65 && player.driftTime >= 0.65) this.tone(880, time, 0.12, 0.15, 'sine');
+          if (this.prevDriftTime < 1.5 && player.driftTime >= 1.5) this.tone(1175, time, 0.16, 0.17, 'triangle');
+          if (this.prevAirTime > 0 && player.airTime === 0) {
+            this.tone(110, time, 0.13, 0.18, 'sine', 48);
+            this.noise(time, 0.075, 0.13, 520);
+          }
+        }
+      }
+      this.prevDriftTime = player.driftTime;
+      this.prevAirTime = player.airTime;
+    }
     const speed = Math.min(1.4, Math.abs(player.speed) / 42);
     this.master.gain.setTargetAtTime(this.muted ? 0 : 0.45, time, 0.04);
     this.engineOscillator?.frequency.setTargetAtTime(48 + speed * 118, time, 0.1);
@@ -70,9 +100,12 @@ export class AudioEngine {
   }
 
   playEvents(events: RaceEvent[]): void {
-    if (!this.context || this.disposed || this.muted || !this.active || this.context.state !== 'running') return;
+    if (!this.context || this.disposed || !this.active) return;
+    const audible = !this.muted && this.context.state === 'running';
     const now = this.context.currentTime;
     for (const event of events) {
+      const finalLap = event.type === 'lap' && event.kartId === this.localKartId && this.enterFinalLap(event);
+      if (!audible) continue;
       const affected = (event.type === 'explode' || event.type === 'ink' || event.type === 'storm') &&
         ((event.value ?? 0) & (1 << this.localKartId)) !== 0;
       if (event.kartId !== this.localKartId && event.type !== 'countdown' && event.type !== 'go' && !affected) continue;
@@ -94,6 +127,17 @@ export class AudioEngine {
           else playHitSound(this.kit, now);
           break;
         case 'boost':
+          if (event.value === 3) {
+            this.tone(440, now, 0.12, 0.14, 'triangle', 880);
+            this.tone(1175, now + 0.07, 0.22, 0.14, 'sine');
+            this.noise(now, 0.10, 0.09, 2800);
+            break;
+          }
+          if (event.value === 4) {
+            this.tone(240, now, 0.32, 0.12, 'sine', 960);
+            this.noise(now + 0.04, 0.28, 0.15, 1400);
+            break;
+          }
           this.tone(190, now, 0.27, 0.12, 'triangle', 780);
           this.noise(now, 0.22, 0.12, 1800);
           // Start dash (value 2, pushed only on the GO tick): a rising whoop over the GO chord.
@@ -103,8 +147,14 @@ export class AudioEngine {
           this.tone(620, now, 0.14, 0.13, 'triangle', 260);
           break;
         case 'lap':
-          this.tone(660, now, 0.15, 0.17, 'triangle');
-          this.tone(990, now + 0.10, 0.26, 0.17, 'triangle');
+          if (finalLap) {
+            for (const [index, frequency] of [554, 698, 831].entries()) {
+              this.tone(frequency, now + index * 0.08, 0.20 + index * 0.04, 0.19, 'triangle');
+            }
+          } else {
+            this.tone(660, now, 0.15, 0.17, 'triangle');
+            this.tone(990, now + 0.10, 0.26, 0.17, 'triangle');
+          }
           break;
         case 'finish':
           for (const [index, frequency] of [523, 659, 784, 1046].entries()) {
@@ -124,9 +174,35 @@ export class AudioEngine {
     playRouletteSound(this.kit, kind, this.context.currentTime);
   }
 
+  private enterFinalLap(event: RaceEvent): boolean {
+    if (!this.race || this.race.laps <= 1 || this.finalLapTriggered) return false;
+    // The sim publishes completed laps; the HUD displays completed + 1. Prefer the
+    // event over a possibly older snapshot (playEvents runs before update).
+    const lap = event.value ?? this.race.karts.find(kart => kart.id === this.localKartId)?.lap;
+    if (lap !== this.race.laps - 1 && lap !== this.race.laps) return false;
+    this.finalLapTriggered = true;
+    this.bgm.setFinalLap(true);
+    return true;
+  }
+
+  private resetRaceCues(): void {
+    this.finalLapTriggered = false;
+    this.prevDriftTime = 0;
+    this.prevAirTime = 0;
+  }
+
+  private stopBgm(): void {
+    if (this.playingTrack === null) return;
+    this.bgm.stop();
+    this.playingTrack = null;
+  }
+
   /** Stop the driving instruments without cutting off the final result melody. */
   finishRace(): void {
     this.active = false;
+    this.race = null;
+    this.resetRaceCues();
+    this.stopBgm();
     if (!this.context) return;
     this.engineGain?.gain.setTargetAtTime(0, this.context.currentTime, 0.03);
     this.driftGain?.gain.setTargetAtTime(0, this.context.currentTime, 0.03);
@@ -134,6 +210,7 @@ export class AudioEngine {
 
   suspend(): void {
     this.active = false;
+    this.stopBgm();
     if (!this.context) return;
     this.master?.gain.cancelScheduledValues(this.context.currentTime);
     this.master?.gain.setValueAtTime(0, this.context.currentTime);
@@ -148,6 +225,7 @@ export class AudioEngine {
 
   dispose(): void {
     this.suspend();
+    this.race = null;
     this.disposed = true;
     for (const source of this.continuousSources) {
       try { source.stop(); } catch { /* Dispose can follow a closed audio context. */ }
