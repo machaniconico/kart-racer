@@ -161,6 +161,7 @@ export class Predictor {
     // otherwise grant an extra acceleration tick on every reconciliation.
     for (const saved of this.timerHistory.get(this.authoritativeTick) ?? []) {
       const kart = this.predicted.karts.find(kart => kart.id === saved.id)!;
+      // Trick and slipstream are host-authoritative, including false/zero resets.
       for (const field of Object.keys(TIMER_SCALES) as (keyof typeof TIMER_SCALES)[]) {
         // v20 countdown snapshots carry exact held ticks. Local input history cannot
         // overrule them: sending an input does not prove that the host received it.

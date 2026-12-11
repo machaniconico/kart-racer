@@ -33,6 +33,7 @@ function finalState() {
       lapStartTime: 0, lapTimes: [2, 2, 3], finishTime: 7, driftTime: 0, driftDirection: 0,
       boostTime: 0, spinTime: 0, hopTime: 0, item: null, wrongWay: false, startedLap: true,
       lapProgress: 0, lapValid: true, previousDrift: false, previousItem: false, aiPhase: 0, hitCooldown: 0, airTime: 0, lastBand: -1,
+      trickArmed: false, trickAnimTime: 0, slipstreamTime: 0,
       human: player.kind !== 'cpu', effects: { rouletteTime: 0, rapidTime: 0, rapidUnused: 1, auraTime: 0, shrinkTime: 0, inkTime: 0,
         autoTime: 0, charges: 0, holding: 0, aiHoldTicks: 0, orbitKind: 0, orbitCount: 0 },
     })),
@@ -135,9 +136,10 @@ describe('control protocol', () => {
     }
   });
 
-  it('isolates protocol v20 rooms from earlier versions', () => {
-    expect(PROTOCOL_VERSION).toBe(20);
-    expect(ROOM_PREFIX).toBe('pcircuit-v20-');
+  it('isolates protocol v21 rooms from earlier versions', () => {
+    expect(PROTOCOL_VERSION).toBe(21);
+    expect(ROOM_PREFIX).toBe('pcircuit-v21-');
+    expect(fromPeerId('pcircuit-v20-AB2X')).toBeNull();
     expect(fromPeerId('pcircuit-v19-AB2X')).toBeNull();
     expect(fromPeerId('pcircuit-v17-AB2X')).toBeNull();
     expect(fromPeerId('pcircuit-v15-AB2X')).toBeNull();

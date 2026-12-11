@@ -40,6 +40,42 @@ function distance(a: { x: number; y: number; z: number }, b: { x: number; y: num
 }
 
 describe('Predictor', () => {
+  it('reconciles a predicted airborne trick from the authoritative binary snapshot', () => {
+    const initial = snapshot();
+    const player = initial.state.karts[1];
+    player.airTime = 2.5 * FIXED_DT;
+    const drift = { ...NEUTRAL_INPUT, drift: true };
+    const predictor = new Predictor(initial, 1);
+    predictor.recordInput(181, drift);
+    predictor.advanceTo(181);
+    expect(predictor.kart.trickArmed).toBe(true);
+
+    const host = structuredClone(initial.state);
+    const inputs = neutralInputs();
+    inputs[1] = drift;
+    stepRace(host, inputs);
+    const decoded = decodeSnapshot(encodeSnapshot(host, 1, 181 * TICK_MS, inputs), initial.state)!;
+    expect(decoded.state.karts[1].trickArmed).toBe(true);
+    predictor.reconcile(decoded);
+    expect(predictor.kart.trickArmed).toBe(true);
+    predictor.advanceTo(183);
+    expect(predictor.kart.boostTime).toBe(0.75);
+
+    // If the host did not receive the drift input, its false bit clears local history.
+    initial.state.karts[1].slipstreamTime = 0.5;
+    const rejected = new Predictor(initial, 1);
+    rejected.recordInput(181, drift);
+    rejected.advanceTo(181);
+    expect(rejected.kart.trickArmed).toBe(true);
+    expect(rejected.kart.slipstreamTime).toBeGreaterThan(0);
+    const unarmed = structuredClone(initial.state);
+    unarmed.karts[1].slipstreamTime = 0;
+    const neutral = neutralInputs();
+    stepRace(unarmed, neutral);
+    rejected.reconcile(decodeSnapshot(encodeSnapshot(unarmed, 1, 181 * TICK_MS, neutral), initial.state)!);
+    expect(rejected.kart).toMatchObject({ trickArmed: false, trickAnimTime: 0, slipstreamTime: 0 });
+  });
+
   it.each([0, 4].flatMap(replay => [-1, 0].map(lastBand => ({ replay, lastBand }))))(
     'restores authoritative lastBand=$lastBand with $replay replay ticks', ({ replay, lastBand }) => {
       const initial = snapshot(180, 'canyon');

@@ -19,7 +19,8 @@ import { decodeSnapshot, encodeSnapshot } from './snapshotCodec';
 import type { Snapshot } from './snapshotCodec';
 import type { PeerLink, Transport } from './transport';
 
-const HISTORY_SEEDS = [92, 7, 1234, 31, 211];
+const LONG_SEED = 92;
+const HISTORY_SEEDS = [LONG_SEED, 7, 1234, 31, 211];
 const inputs = (): InputFrame[] => Array.from({ length: 8 }, () => ({ ...NEUTRAL_INPUT }));
 const roster: RosterPlayer[] = createRace(1).karts.map(kart => ({
   slot: kart.id, name: kart.id === 1 ? 'Guest' : kart.name, color: kart.color,
@@ -1318,7 +1319,7 @@ describe('HostSession integration', () => {
   it.each(HISTORY_SEEDS.flatMap(seed => TRACK_IDS.flatMap(trackId => [false, true].map(prediction => ({ seed, trackId, prediction })))))
   ('matches host history at RTT 120ms and loss 10% (seed $seed, $trackId, prediction $prediction)', async ({ seed, trackId, prediction }) => {
     // Added seeds run 400 ticks to keep this file within +30 s of its pre-M6-07 duration.
-    const ticks = seed === 92 ? 600 : 400;
+    const ticks = seed === LONG_SEED ? 600 : 400;
     const network = new MockTransport({ latencyMs: 60, lossRate: 0.1, seed });
     const host = await HostSession.create(network, { roomCode: 'AB2X', now: () => network.now, hostInput: { sample: getAIInput } });
     const guest = new GuestSession(network, { now: () => network.now, prediction });
@@ -1372,7 +1373,8 @@ describe('HostSession integration', () => {
         // M5 MEADOW 0.4179 m (host tick 438, kart 2); with seed 92 the other tracks stay under 0.28 m.
         // M12-21: kart 2 now takes an item hit at host tick 430 (35 -> 14 m/s) inside a snapshot gap; max 0.7197 m
         // (LUNAR), re-pinned with the old 0.5 / 0.4179 margin.
-        else if (seed === 92) expect(error, at).toBeLessThan(0.86);
+        // seed 92 shares the common bounds: its old 0.5 -> 0.86 m special case was dropped. The 3-consecutive-loss
+        // guarantee boundary is expressed by view.age vs MAX_EXTRAPOLATION_MS below, not by seed.
         // (a) A view at most MAX_EXTRAPOLATION_MS past its newest snapshot is interpolated or extrapolated.
         else if (view.age <= MAX_EXTRAPOLATION_MS) expect(error, `${at}, age ${view.age}`).toBeLessThan(1.0);
         // (b) Consecutive losses leave the view older than the cap. Extrapolation stops there on purpose

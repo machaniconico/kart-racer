@@ -9,6 +9,7 @@ import { createRace, FIXED_DT, stepRace } from '../sim/race';
 import { sampleTrack } from '../sim/track';
 import type { InputFrame, Pose, Projectile, RaceState } from '../sim/types';
 import { NEUTRAL_INPUT } from './inputBuffer';
+import { interpolateState } from './interpolation';
 import { LAYOUT_FINGERPRINT, PacketKind, PROTOCOL_VERSION } from './protocol';
 import {
   decodeSnapshot, encodeSnapshot, MAX_SNAPSHOT_ENTITIES, SNAPSHOT_BOX_COUNT,
@@ -22,7 +23,7 @@ const inputs: InputFrame[] = Array.from({ length: 8 }, (_, id) => ({
   steer: (id - 3.5) / 3.5, throttle: id / 7,
   brake: (id & 1) !== 0, drift: (id & 2) !== 0, useItem: (id & 4) !== 0,
 }));
-const ENTITY_OFFSET = 525;
+const ENTITY_OFFSET = 541;
 
 function projectile(id: number, x = id): Projectile {
   return { kind: 'bolt', id, ownerId: id % 8, x, y: 3.123456, z: -12.765432,
@@ -91,7 +92,7 @@ describe('snapshot codec', () => {
     for (let ticks = 0; ticks <= 60; ticks++) {
       state.karts.forEach(kart => { kart.boostTime = heldTime; });
       const packet = encodeSnapshot(state, 23, 123456.789, inputs);
-      expect(packet.byteLength).toBe(525);
+      expect(packet.byteLength).toBe(541);
       const decoded = roundTrip(state).state;
       for (const kart of decoded.karts) {
         expect(new DataView(packet).getUint8(SNAPSHOT_HEADER_BYTES + kart.id * SNAPSHOT_KART_BYTES + 40)).toBe(ticks);
@@ -102,19 +103,19 @@ describe('snapshot codec', () => {
     }
   });
 
-  it('fits eight karts, 24 boxes and 27 entities at 1,200 bytes; two bolts below 600', () => {
+  it('fits eight karts, 24 boxes and 26 entities within 1,200 bytes; two bolts below 600', () => {
     const state = fixture();
     expect(state.karts).toHaveLength(8);
     expect(state.boxes).toHaveLength(24);
-    expect(encodeSnapshot(state, 0, 0).byteLength).toBe(1200);
+    expect(encodeSnapshot(state, 0, 0).byteLength).toBe(1191);
     expect(encodeSnapshot(state, 0, 0).byteLength).toBeLessThanOrEqual(1200);
     state.projectiles = [projectile(200), projectile(201)];
     state.traps = [];
-    expect(encodeSnapshot(state, 0, 0).byteLength).toBe(575);
+    expect(encodeSnapshot(state, 0, 0).byteLength).toBe(591);
     expect(encodeSnapshot(state, 0, 0).byteLength).toBeLessThanOrEqual(600);
-    expect(MAX_SNAPSHOT_ENTITIES).toBe(27);
+    expect(MAX_SNAPSHOT_ENTITIES).toBe(26);
     expect(SNAPSHOT_BOX_COUNT).toBe(24);
-    expect([SNAPSHOT_HEADER_BYTES, SNAPSHOT_KART_BYTES, SNAPSHOT_ENTITY_BYTES]).toEqual([29, 59, 25]);
+    expect([SNAPSHOT_HEADER_BYTES, SNAPSHOT_KART_BYTES, SNAPSHOT_ENTITY_BYTES]).toEqual([29, 61, 25]);
   });
 
   it('round-trips all moving poses within tolerance, including a ten-second drift', () => {
@@ -195,7 +196,7 @@ describe('snapshot codec', () => {
       for (let orbitCount = 0; orbitCount <= 3; orbitCount++) {
         Object.assign(kart.effects, { rouletteTime: bucket / 20, orbitCount });
         const packet = encodeSnapshot(state, 0, 0);
-        expect(packet.byteLength).toBe(525);
+        expect(packet.byteLength).toBe(541);
         expect(new DataView(packet).getUint8(SNAPSHOT_HEADER_BYTES + 49 + 7)).toBe((bucket << 2) | orbitCount);
         expect(roundTrip(state).state.karts[0].effects).toEqual(kart.effects);
       }
@@ -233,6 +234,52 @@ describe('snapshot codec', () => {
     expect(template).toEqual(beforeTemplate);
   });
 
+  it('carries authoritative trick state and draft charge at fixed-tick precision', () => {
+    const state = createRace(42);
+    const template = createRace(123);
+    Object.assign(template.karts[0], { trickArmed: true, trickAnimTime: 0.5, slipstreamTime: 1 });
+    state.karts.forEach((kart, id) => Object.assign(kart, {
+      trickArmed: id % 2 === 1, trickAnimTime: id * 4 * FIXED_DT, slipstreamTime: id * 10 * FIXED_DT,
+    }));
+    const { state: decoded } = roundTrip(state, template);
+    for (const [id, kart] of decoded.karts.entries()) {
+      expect(kart).toMatchObject({ trickArmed: id % 2 === 1,
+        trickAnimTime: id * 4 * FIXED_DT, slipstreamTime: id * 10 * FIXED_DT });
+    }
+  });
+
+  it('resumes the draft boost on the same tick after receiving a nearly charged snapshot', () => {
+    const host = createRace(42, { karts: 2, itemBoxes: false });
+    host.phase = 'racing';
+    host.karts.forEach((kart, id) => {
+      const distance = 60 + id * 10;
+      const { x, y, z, tx, tz } = sampleTrack(track, distance);
+      Object.assign(kart, { x, y, z, heading: Math.atan2(tx, tz), trackDistance: distance,
+        lateralOffset: 0, speed: 24 });
+    });
+    const cruise = { ...NEUTRAL_INPUT, throttle: 2.1 / 22 };
+    for (let tick = 0; tick < 71; tick++) stepRace(host, [cruise, cruise]);
+    expect(host.karts[0].slipstreamTime).toBeCloseTo(71 * FIXED_DT, 10);
+    const { state: guest } = roundTrip(host, host);
+    for (const state of [host, guest]) {
+      stepRace(state, [cruise, cruise]);
+      expect(state.karts[0]).toMatchObject({ slipstreamTime: 0, boostTime: 1.1 });
+      expect(state.events.filter(event => event.type === 'boost')).toEqual([{ type: 'boost', kartId: 0, value: 4 }]);
+    }
+  });
+
+  it('renders mechanic state from the pose interval, not the newest received packet', () => {
+    const state = createRace(42);
+    const from = decodeSnapshot(encodeSnapshot(state, 0, 100), state)!;
+    const mechanics = { trickArmed: true, trickAnimTime: 0.5, slipstreamTime: 0.25 };
+    Object.assign(state.karts[0], mechanics);
+    const to = decodeSnapshot(encodeSnapshot(state, 0, 150), state)!;
+    expect(interpolateState(from, to, 125).karts[0]).toMatchObject({
+      trickArmed: false, trickAnimTime: 0, slipstreamTime: 0,
+    });
+    expect(interpolateState(from, to, 150).karts[0]).toMatchObject(mechanics);
+  });
+
   it.each([0, 0.004, 0.005, 0.8, 2.55, 3])('carries airTime %s as a clamped centisecond byte', airTime => {
     const state = createRace(17, { trackId: 'canyon' });
     state.karts.forEach(kart => { kart.airTime = airTime; });
@@ -250,7 +297,7 @@ describe('snapshot codec', () => {
     expect(new Uint8Array(encodeSnapshot(decoded, 0, 0))).toEqual(new Uint8Array(packet));
   });
 
-  it.each([28, 40, 80, 512])('retains the closest 27 of %i entities to any human, ignoring nearer CPUs', count => {
+  it.each([28, 40, 80, 512])('retains the closest 26 of %i entities to any human, ignoring nearer CPUs', count => {
     const state = fixture(0);
     state.karts.forEach((kart, index) => Object.assign(kart, { x: index === 7 ? count * 10 : 0, y: 0, z: 0, human: index === 7 }));
     state.projectiles = Array.from({ length: count }, (_, index) => ({ ...projectile(200 + index), x: index * 10, z: 0 }));
@@ -525,7 +572,7 @@ describe('snapshot codec', () => {
     expect(view.getUint32(14, true)).toBe(0xffffffff);
     expect(view.getUint32(21, true)).toBe(state.racingTicks);
     expect(view.getUint16(25, true)).toBe(state.nextEntityId);
-    expect(view.getUint8(27)).toBe(27);
+    expect(view.getUint8(27)).toBe(26);
     for (let length = 0; length < buffer.byteLength; length++) {
       expect(decodeSnapshot(buffer.slice(0, length), state)).toBeNull();
     }
@@ -540,10 +587,10 @@ describe('snapshot codec', () => {
     const buffer = encodeSnapshot(state, 0, 0);
     const mutations: ((view: DataView) => void)[] = [
       view => view.setUint8(0, PacketKind.INPUT), view => view.setUint8(18, 3),
-      view => view.setUint8(27, 29), view => view.setFloat64(6, NaN, true),
+      view => view.setUint8(27, 27), view => view.setFloat64(6, NaN, true),
       view => view.setFloat32(29, Infinity, true), view => view.setInt8(29 + 16, -128),
       view => view.setFloat32(29 + 29, -2, true), view => view.setInt8(29 + 39, 2),
-      view => view.setUint8(29 + 44, 255), view => view.setUint8(29 + 45, 64),
+      view => view.setUint8(29 + 44, 255), view => view.setUint8(29 + 45, 128),
       view => view.setInt8(29 + 46, -128), view => view.setUint8(29 + 48, 8),
       view => view.setUint8(29 + 55, 61 << 2), view => view.setUint8(29 + 56, 128),
       view => view.setUint8(ENTITY_OFFSET, 255), view => view.setUint8(ENTITY_OFFSET + 3, 8),
@@ -612,7 +659,7 @@ describe('snapshot codec', () => {
     extended.set(new Uint8Array(buffer));
     expect(decodeSnapshot(extended.buffer, state)).toBeNull();
     const corrupt = buffer.slice(0);
-    new DataView(corrupt).setUint8(SNAPSHOT_HEADER_BYTES + 2 * SNAPSHOT_KART_BYTES + 45, 64); // kart 2 flags
+    new DataView(corrupt).setUint8(SNAPSHOT_HEADER_BYTES + 2 * SNAPSHOT_KART_BYTES + 45, 128); // reserved bit in kart 2 flags
     expect(decodeSnapshot(corrupt, state)).toBeNull();
     expect(() => encodeSnapshot(state, 0, 0, [NEUTRAL_INPUT, NEUTRAL_INPUT])).toThrow(RangeError);
     const gap = createRace(4, { karts: 3, itemBoxes: false });
@@ -660,6 +707,7 @@ describe('protocol layout fingerprint', () => {
       18: 'aa03c454',
       19: 'aa03c454',
       20: 'aa03c454',
+      21: '7e324022',
     };
     expect(SNAPSHOT_LAYOUT.slice(0, 2)).toEqual([KART_EFFECT_LAYOUT, ENTITY_KINDS]);
     expect(fingerprint(SNAPSHOT_LAYOUT)).toBe(LAYOUT_FINGERPRINT);
@@ -703,10 +751,12 @@ describe('protocol layout fingerprint', () => {
     // the v20 bump lands in M12-30 before any release, so v19 clients never see this course data.
     pinned[19] = 1025770887;
     pinned[20] = 1018693773; // M12-32: measured with the completed AQUEDUCT definition.
+    pinned[21] = 780882819; // Includes CourseTraits.
+    const legacy = definitions.map(({ traits: _traits, ...def }) => def);
+    // Traits are part of the v21 handshake; historical pins still protect legacy geometry and physics.
+    expect(Number.parseInt(fingerprint(legacy.slice(0, 20)), 16)).toBe(pinned[19]);
+    expect(Number.parseInt(fingerprint(legacy), 16)).toBe(pinned[20]);
     expect(COURSE_FINGERPRINT).toBe(Number.parseInt(fingerprint(definitions), 16));
-    expect(PROTOCOL_VERSION).toBe(20);
-    // The existing twenty definitions must still hash to their M12-22 pin.
-    expect(Number.parseInt(fingerprint(definitions.slice(0, 20)), 16)).toBe(pinned[19]);
     if (pinned[PROTOCOL_VERSION] === undefined) expect(scaffoldIds()).toEqual(['aqueduct']);
     else {
       expect(scaffoldIds()).toEqual([]);
@@ -725,17 +775,17 @@ describe('I5 orbit snapshots', () => {
       Object.assign(kart.effects, { orbitKind: kart.id % 2 + 1, orbitCount: 3 });
     }
     const buffer = encodeSnapshot(state, 0, 0);
-    expect(buffer.byteLength).toBe(1200);
-    expect(new DataView(buffer).getUint8(27)).toBe(27);
+    expect(buffer.byteLength).toBe(1191);
+    expect(new DataView(buffer).getUint8(27)).toBe(26);
     const orbitFields = KART_EFFECT_LAYOUT.filter(field => field.field.startsWith('orbit'));
     expect(new Set(orbitFields.map(field => field.byteOffset)).size).toBe(2);
     const decoded = roundTrip(state).state;
-    expect(decoded.projectiles.length + decoded.traps.length).toBe(27);
+    expect(decoded.projectiles.length + decoded.traps.length).toBe(26);
     expect(decoded.karts.map(kart => [kart.effects.orbitKind, kart.effects.orbitCount]))
       .toEqual(state.karts.map(kart => [kart.effects.orbitKind, kart.effects.orbitCount]));
     state.projectiles = []; state.traps = [];
     const empty = encodeSnapshot(state, 0, 0);
-    expect(empty.byteLength).toBe(525);
+    expect(empty.byteLength).toBe(541);
     expect(new DataView(empty).getUint8(27)).toBe(0);
     for (const kind of [1, 2]) {
       for (const count of [0, 1, 2, 3]) {

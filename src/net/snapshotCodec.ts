@@ -5,14 +5,14 @@ import type { InputFrame, KartState, Projectile, RaceState, Trap } from '../sim/
 import { NEUTRAL_INPUT, quantizeInput } from './inputBuffer';
 import { isRaceState, MAX_PLAYERS, PacketKind } from './protocol';
 
-// All multibyte fields are little endian. The design's field lists total
-// 29/59/25 bytes plus 24 boxes: 525 base bytes, 1,200 at capacity, 575 with two entities.
+// All multibyte fields are little endian. The fixed layout uses
+// 29/61/25 bytes plus 24 boxes: 541 base bytes, 1,191 at capacity, 591 with two entities.
 export const SNAPSHOT_HEADER_BYTES = 29;
-export const SNAPSHOT_KART_BYTES = 59;
+export const SNAPSHOT_KART_BYTES = 61;
 export const SNAPSHOT_ENTITY_BYTES = 25;
 export const SNAPSHOT_BOX_COUNT = 24;
-// With 59-byte karts, a 28th entity would exceed the 1,200-byte packet budget.
-export const MAX_SNAPSHOT_ENTITIES = 27;
+// A 27th entity would exceed the 1,200-byte packet budget.
+export const MAX_SNAPSHOT_ENTITIES = 26;
 const BOX_OFFSET = SNAPSHOT_HEADER_BYTES + MAX_PLAYERS * SNAPSHOT_KART_BYTES;
 const BASE_BYTES = BOX_OFFSET + SNAPSHOT_BOX_COUNT;
 // A binary scale gives <= 0.000062 rad error and accommodates the sim's
@@ -21,14 +21,19 @@ const HEADING_SCALE = 8192;
 const ITEMS: readonly (ItemType | null)[] = [null, 'dash', 'trap', 'bolt', 'seeker', 'skycomet',
   'tripleDash', 'rapidDash', 'aura', 'storm', 'ink', 'decoy', 'bomb', 'autopilot', 'barrier'];
 const PHASES = ['countdown', 'racing', 'finished'] as const;
-const FLAGS = ['wrongWay', 'startedLap', 'lapValid', 'previousDrift', 'previousItem', 'human'] as const;
+const FLAGS = ['wrongWay', 'startedLap', 'lapValid', 'previousDrift', 'previousItem', 'human', 'trickArmed'] as const;
+const FLAG_MASK = (1 << FLAGS.length) - 1;
 const ENTITY_FLIGHT_LAYOUT = {
   bouncesMask: 0x7f, ownerClearedMask: 0x80, bombSpeedScale: 2,
   aux: ['bolt:aux', 'seeker:launchSpeed', 'skycomet:trackDistance', 'bomb:fuse', 'trap:age', 'decoy:age'],
 } as const;
 const AIR_TIME_LAYOUT = { field: 'airTime', byteOffset: 57, type: 'Uint8', scale: 100 } as const;
+const MECHANIC_TIMERS = [
+  { field: 'trickAnimTime', byteOffset: 59, unitSeconds: FIXED_DT },
+  { field: 'slipstreamTime', byteOffset: 60, unitSeconds: FIXED_DT },
+] as const;
 export const SNAPSHOT_LAYOUT = [KART_EFFECT_LAYOUT, ENTITY_KINDS, ITEMS, FLAGS, PHASES, ENTITY_FLIGHT_LAYOUT,
-  AIR_TIME_LAYOUT, { headerBytes: SNAPSHOT_HEADER_BYTES, kartBytes: SNAPSHOT_KART_BYTES, boxCount: SNAPSHOT_BOX_COUNT,
+  AIR_TIME_LAYOUT, MECHANIC_TIMERS, { headerBytes: SNAPSHOT_HEADER_BYTES, kartBytes: SNAPSHOT_KART_BYTES, boxCount: SNAPSHOT_BOX_COUNT,
     maxEntities: MAX_SNAPSHOT_ENTITIES }] as const;
 type Entity = (Projectile | Trap) & ProjectileState;
 
@@ -139,6 +144,9 @@ export function encodeSnapshot(
     view.setUint8(offset + 58, kart.lastBand + 1);
     const item = ITEMS.indexOf(kart.item);
     if (item < 0) throw new RangeError('Unknown snapshot item');
+    for (const { field, byteOffset, unitSeconds } of MECHANIC_TIMERS) {
+      view.setUint8(offset + byteOffset, quantize(kart[field], 1 / unitSeconds, 0, 255));
+    }
     view.setUint8(offset + 44, item);
     view.setUint8(offset + 45, FLAGS.reduce((bits, key, index) => bits | (Number(kart[key]) << index), 0));
     const input = inputs[kart.id];
@@ -209,7 +217,7 @@ export function decodeSnapshot(data: unknown, template: RaceState): Snapshot | n
     const item = ITEMS[view.getUint8(offset + 44)];
     const finishTime = view.getFloat32(offset + 29, true);
     const driftDirection = view.getInt8(offset + 39);
-    if ((flags & ~63) !== 0 || (inputFlags & ~7) !== 0 || steer === -128 || inputSteer === -128 ||
+    if ((flags & ~FLAG_MASK) !== 0 || (inputFlags & ~7) !== 0 || steer === -128 || inputSteer === -128 ||
       item === undefined || ![-1, 0, 1].includes(driftDirection) || (finishTime < 0 && finishTime !== -1)) return null;
     const kart: KartState = {
       ...base, lapTimes: [...base.lapTimes], effects: createKartEffects(),
@@ -228,6 +236,9 @@ export function decodeSnapshot(data: unknown, template: RaceState): Snapshot | n
       lastBand: view.getUint8(offset + 58) - 1,
     };
     FLAGS.forEach((key, index) => { kart[key] = (flags & (1 << index)) !== 0; });
+    for (const { field, byteOffset, unitSeconds } of MECHANIC_TIMERS) {
+      kart[field] = view.getUint8(offset + byteOffset) * unitSeconds;
+    }
     for (const field of KART_EFFECT_LAYOUT) {
       kart.effects[field.field] = ((view.getUint8(offset + 49 + field.byteOffset) >> field.shift) & field.mask) / field.scale;
     }

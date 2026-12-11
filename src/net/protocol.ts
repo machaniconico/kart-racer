@@ -4,15 +4,14 @@ import type { RosterPlayer } from './session';
 export type { InputFrame, RaceEvent, RaceState } from '../sim/types';
 export type { RosterPlayer } from './session';
 
-export const PROTOCOL_VERSION = 20;
+export const PROTOCOL_VERSION = 21;
 export const ROOM_PREFIX = `pcircuit-v${PROTOCOL_VERSION}-`;
 // Kept local: the net core may only type-import from sim (sim/types CPU_LEVELS is the source of truth).
 const CPU_LEVELS: readonly CpuLevel[] = ['easy', 'normal', 'hard'];
 /** FNV-1a32 of JSON.stringify(SNAPSHOT_LAYOUT), including enum order and flight fields.
- * Pinned to protocol v14; snapshot codec tests compare the actual wire descriptors.
- * v20 changes countdown boost units in the existing byte; the version handshake guards that meaning.
+ * v21 adds the trick and draft fields; codec tests compare the actual wire descriptors.
  */
-export const LAYOUT_FINGERPRINT = 'aa03c454';
+export const LAYOUT_FINGERPRINT = '7e324022';
 export const MAX_PLAYERS = 8;
 export const MAX_NAME_LENGTH = 10;
 export const MAX_CONTROL_LENGTH = 65_536;
@@ -108,7 +107,9 @@ function effects(value: unknown): boolean {
 }
 function kart(value: unknown): boolean {
   return record(value) && keys(value, [...kartNumbers, ...kartBooleans, 'id', 'name', 'color',
-    'lap', 'nextCheckpoint', 'lapTimes', 'finishTime', 'item', 'human', 'effects', 'lastBand']) &&
+    'lap', 'nextCheckpoint', 'lapTimes', 'finishTime', 'item', 'human', 'effects', 'lastBand',
+    'trickArmed', 'trickAnimTime', 'slipstreamTime']) &&
+    typeof value.trickArmed === 'boolean' && positiveTime(value.trickAnimTime) && positiveTime(value.slipstreamTime) &&
     slot(value.id) && isPlayerName(value.name) && color(value.color) &&
     kartNumbers.every(key => finite(value[key])) && kartBooleans.every(key => typeof value[key] === 'boolean') &&
     integer(value.lap, 0, 255) && integer(value.nextCheckpoint, 0, 255) && integer(value.lastBand, -1) &&
