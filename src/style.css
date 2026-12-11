@@ -588,7 +588,9 @@ h1 span { color: var(--lime); }
   .race-banner { top: 12%; font-size: 20px; padding: 6px 14px; }
   .ta-delta { top: 7%; font-size: 14px; }
 }
+.screen-flash { position: fixed; inset: 0; z-index: 1; opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
+  .screen-flash { display: none; }
   .rear-threat-badge.is-urgent { animation: none; opacity: 1; }
   .race-banner.is-pop { animation: none; }
 }

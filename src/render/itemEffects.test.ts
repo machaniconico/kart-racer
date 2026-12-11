@@ -1,5 +1,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type * as THREE from 'three';
+import * as THREE from 'three';
+import type { RaceEvent } from '../sim';
+import { ItemBurstSystem } from './itemBurst';
+import { BOLT_TRAIL_COUNT, projectileTrailColor } from './itemVisuals';
+import type { KartModelParts } from './kartModel';
 import { createRace } from '../sim';
 import { GameRenderer } from './GameRenderer';
 import { captureRenderSnapshot } from './snapshot';
@@ -14,7 +18,7 @@ const canvas = { clientWidth: 640, clientHeight: 360 } as HTMLCanvasElement;
 beforeAll(() => {
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false }), devicePixelRatio: 1 });
   vi.stubGlobal('document', {
-    createElement: () => ({ width: 0, height: 0, getContext: () => ({ fillRect() {}, fillText() {} }) }),
+    createElement: () => ({ width: 0, height: 0, getContext: () => ({ fillRect() {}, fillText() {}, strokeRect() {} }) }),
   });
 });
 afterAll(() => vi.unstubAllGlobals());
@@ -23,6 +27,57 @@ const renderers: GameRenderer[] = [];
 afterEach(() => { renderers.splice(0).forEach(r => r.dispose()); vi.restoreAllMocks(); });
 
 describe('item effect rendering', () => {
+  it('uses one trail mesh with the three projectile tints', () => {
+    const state = createRace(7);
+    const r = new GameRenderer(canvas, state, 0, { webgl: fakeWebGL() });
+    renderers.push(r);
+    const trail = (r as unknown as { boltTrail: THREE.InstancedMesh }).boltTrail;
+    r.update(state, captureRenderSnapshot(state), 1, 0, 'race');
+    const kinds = ['bolt', 'seeker', 'skycomet', 'bomb'] as const;
+    kinds.forEach((kind, id) => state.projectiles.push({ kind, id, ownerId: 1, life: 3, bounces: 0, x: 0, y: 0, z: 0, heading: 0 }));
+    r.update(state, captureRenderSnapshot(state), 1, 0, 'race');
+    expect(trail.count).toBe(3 * BOLT_TRAIL_COUNT);
+    const color = new THREE.Color();
+    expect(kinds.slice(0, 3).map((_, index) => {
+      trail.getColorAt(index * BOLT_TRAIL_COUNT, color);
+      return color.getHex();
+    })).toEqual(kinds.slice(0, 3).map(projectileTrailColor));
+  });
+
+  it('spawns only the supplied frame events, including a storm strike on its affected target', () => {
+    const state = createRace(7, { karts: 3 });
+    const spawn = vi.spyOn(ItemBurstSystem.prototype, 'spawn');
+    const r = new GameRenderer(canvas, state, 0, { webgl: fakeWebGL() });
+    renderers.push(r);
+    const events: RaceEvent[] = [{ type: 'storm', kartId: 0, value: 1 << 2 }, { type: 'hit', kartId: 1 }];
+    r.update(state, captureRenderSnapshot(state), 1, 0, 'race', new Set(), events);
+    expect(spawn.mock.calls.map(([kind, x, , z]) => [kind, x, z])).toEqual([
+      ['zap', state.karts[2].x, state.karts[2].z], ['hit', state.karts[1].x, state.karts[1].z],
+    ]);
+    r.update(state, captureRenderSnapshot(state), 1, 0, 'race', []);
+    expect(spawn).toHaveBeenCalledTimes(2);
+  });
+
+  it('replaces only the changed kart and rebuilds its ghost without sharing the Canvas texture', () => {
+    const state = createRace(7, { karts: 2 });
+    const r = new GameRenderer(canvas, state, 0, { webgl: fakeWebGL() });
+    renderers.push(r);
+    const view = r as unknown as { kartVisuals: KartModelParts[]; ghost: { body: THREE.Group } | null };
+    const [old, other] = view.kartVisuals;
+    const dispose = vi.spyOn(old.paint.map!, 'dispose');
+    r.setGhost(true);
+    r.setGhost(false);
+    expect(dispose).not.toHaveBeenCalled();
+    r.setGhost(true);
+    const ghost = view.ghost;
+    state.karts[0].kartClass = 'speed';
+    r.update(state, captureRenderSnapshot(state), 1, 0, 'title');
+    expect(view.kartVisuals[0]).not.toBe(old);
+    expect(view.kartVisuals[1]).toBe(other);
+    expect(view.ghost).not.toBe(ghost);
+    expect(view.ghost).not.toBeNull();
+    expect(dispose).toHaveBeenCalledOnce();
+  });
   it('adds warm-up meshes only on the first frame (no console errors afterwards) and trails bolts', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const state = createRace(7);

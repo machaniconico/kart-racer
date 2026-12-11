@@ -299,6 +299,35 @@ function fakeUi() {
   return { ui, refs, root };
 }
 
+describe('GameUI screen flash', () => {
+  function setup(reducedMotion = false) {
+    const { ui, refs } = fakeUi();
+    const cancel = vi.fn();
+    const animate = vi.fn(() => ({ cancel }));
+    const overlay = { ...fakeEl(), animate };
+    refs['screen-flash'] = overlay;
+    Object.assign(ui, { reducedMotion: { matches: reducedMotion } });
+    return { ui: ui as unknown as GameUI, overlay, animate, cancel };
+  }
+
+  it('fades the given color out and replaces an in-progress flash', () => {
+    const { ui, overlay, animate, cancel } = setup();
+    ui.flashScreen('#ffcd44', 0.4);
+    expect(overlay.style.backgroundColor).toBe('#ffcd44');
+    expect(animate).toHaveBeenCalledWith([{ opacity: 0.4 }, { opacity: 0 }], expect.objectContaining({ duration: expect.any(Number) }));
+    ui.flashScreen('#ff5577', 2);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(overlay.style.backgroundColor).toBe('#ff5577');
+    expect(animate).toHaveBeenLastCalledWith([{ opacity: 1 }, { opacity: 0 }], expect.anything());
+  });
+
+  it('does not start a flash with reduced motion', () => {
+    const { ui, animate } = setup(true);
+    ui.flashScreen('#fff', 0.4);
+    expect(animate).not.toHaveBeenCalled();
+  });
+});
+
 describe('GameUI play modes', () => {
   it('swaps course and cup selection for gp and hides cpu / position for time attack', () => {
     const { ui, refs, root } = fakeUi();

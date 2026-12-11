@@ -129,6 +129,7 @@ export class GameUI {
   private cancelConfetti: (() => void) | null = null;
   /** Running countdown / finish / row animations; cancelled if reduced motion turns on mid-run. */
   private motionAnims: Animation[] = [];
+  private screenFlash: Animation | undefined;
   private readonly reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
   /** Fired for the local kart only: one 'tick' per icon switch and one 'stop' when the item is revealed. */
   onRoulette: ((kind: 'tick' | 'stop') => void) | null = null;
@@ -173,6 +174,7 @@ export class GameUI {
       <section id="lobby-screen" class="screen lobby-screen" aria-label="ロビー" hidden></section>
 
       <section id="race-screen" class="screen race-screen" aria-label="レース" hidden>
+        <div id="screen-flash" class="screen-flash" aria-hidden="true"></div>
         <div class="race-position" aria-label="順位とラップ"><div id="position-group" class="position-group"><span class="hud-eyebrow">POSITION</span><div><strong id="position-value">8</strong><span id="position-total" class="position-total">/ 8</span></div></div><div class="lap-group"><span class="hud-eyebrow">LAP</span><strong><span id="lap-value">1</span><span id="lap-total" class="lap-total"> / ${DEFAULT_LAPS}</span></strong></div></div>
         <div class="race-times"><div><span>TOTAL</span><strong id="total-time">00:00.00</strong></div><div><span>LAP</span><strong id="lap-time">00:00.00</strong></div><div class="best-lap-line"><span>BEST LAP</span><strong id="best-lap">—</strong></div></div>
         <div id="item-display" class="item-display"><div id="item-hud-icon" class="item-icon">${emptyItem}</div><div><span class="hud-eyebrow">YOUR ITEM</span><strong id="item-name">ボックスを取ろう</strong><span class="item-key"><kbd>SHIFT</kbd> / <kbd>E</kbd> で使う</span></div></div>
@@ -230,6 +232,8 @@ export class GameUI {
 
   /** Reduced motion switched on mid-run: stop every running decorative animation and the confetti. */
   private stopMotion(): void {
+    this.screenFlash?.cancel();
+    this.screenFlash = undefined;
     for (const anim of [...(this.motionAnims ?? []), ...this.settleAnims]) anim.cancel();
     this.motionAnims = [];
     this.settleAnims = [];
@@ -242,7 +246,18 @@ export class GameUI {
     if (anim) this.motionAnims.push(anim);
   }
 
+  flashScreen(color: string, intensity: number): void {
+    if (this.reducedMotion?.matches || !Number.isFinite(intensity) || intensity <= 0) return;
+    const overlay = this.get('screen-flash');
+    this.screenFlash?.cancel();
+    overlay.style.backgroundColor = color;
+    this.screenFlash = overlay.animate?.([{ opacity: Math.min(1, intensity) }, { opacity: 0 }],
+      { duration: 180, easing: 'ease-out' });
+  }
+
   show(screen: Screen): void {
+    this.screenFlash?.cancel();
+    this.screenFlash = undefined;
     if (screen !== 'race') updateInkOverlay(0);
     if (screen !== 'results') { this.cancelConfetti?.(); this.cancelConfetti = null; }
     this.screen = screen;

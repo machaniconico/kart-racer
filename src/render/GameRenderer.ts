@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FIXED_DT, TRICK_ANIM_DURATION, getTrack, projectToTrack, rollAt, sampleTrack, surfaceHeightAt, windAt } from '../sim';
-import type { KartState, Pose, RaceEvent, RaceState, Track, TrackId } from '../sim';
+import type { KartClass, KartState, Pose, RaceEvent, RaceState, Track, TrackId } from '../sim';
+import { buildKartModel, updateKartModelMotion, type KartModelParts } from './kartModel';
+import { ItemBurstSystem, type BurstKind } from './itemBurst';
 import { widthAt } from '../sim/corridor';
 import { surfaceAt } from '../sim/surfaces';
 import { createDustState, dustScale, updateDust, SURFACE_DUST_CAPACITY, DRIFT_SMOKE_CAPACITY, TIRE_MARK_CAPACITY } from './dust';
@@ -36,7 +37,7 @@ import { chasm } from './course/themes/chasm';
 import { velodrome } from './course/themes/velodrome';
 import { spire } from './course/themes/spire';
 import { aqueduct } from './course/themes/aqueduct';
-import { attachKartEffects, boxCoreRadius, createBoxAnim, type BoxAnim, createEntityMesh, createWarmupMeshes, BOLT_TRAIL_COUNT, boltTrailSpark, createHitTracker, hitElapsed, HIT_SQUASH_TIME, stepBoxAnim, type HitTracker, entityPose, updateKartEffects, type KartEffectVisuals } from './itemVisuals';
+import { attachKartEffects, boxCoreRadius, createBoxAnim, type BoxAnim, createEntityMesh, createWarmupMeshes, BOLT_TRAIL_COUNT, projectileTrailColor, projectileTrailSpark, createHitTracker, hitElapsed, HIT_SQUASH_TIME, stepBoxAnim, type HitTracker, entityPose, updateKartEffects, type KartEffectVisuals } from './itemVisuals';
 
 const themes: Readonly<Record<TrackId, CourseTheme>> = {
   meadow, canyon, snowpeak, neon, harbor, forest, volcano, skyline,
@@ -108,18 +109,24 @@ function material(color: number): THREE.MeshLambertMaterial {
   return new THREE.MeshLambertMaterial({ color, flatShading: true });
 }
 
-function box(w: number, h: number, d: number, mat: THREE.Material): THREE.Mesh {
-  return new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+function detachSharedItemMeshes(root: THREE.Object3D): void {
+  const shared: THREE.Object3D[] = [];
+  root.traverse(object => { if (object instanceof THREE.Mesh && object.userData.pose) shared.push(object); });
+  shared.forEach(object => object.removeFromParent());
 }
 
-interface KartVisual {
-  root: THREE.Group;
-  body: THREE.Group;
-  wheels: THREE.Mesh[];
-  paint: THREE.MeshLambertMaterial;
+const EVENT_BURSTS: Partial<Record<RaceEvent['type'], BurstKind>> = {
+  pickup: 'use', use: 'use', boost: 'boost', auto_start: 'boost', hit: 'hit',
+  block: 'shield', aura_start: 'shield',
+};
+
+interface KartVisual extends KartModelParts {
+  kartClass: KartClass;
   sparks: THREE.InstancedMesh;
   hit: HitTracker;
   effects: KartEffectVisuals;
+  speed: number;
+  brakeUntil: number;
 }
 
 /**
@@ -151,6 +158,9 @@ export class GameRenderer {
   private readonly boxCores: THREE.InstancedMesh;
   private readonly boxRings: THREE.InstancedMesh;
   private readonly boltTrail: THREE.InstancedMesh;
+  private readonly trailTint = new THREE.Color();
+  private readonly trailSpark = { x: 0, z: 0, scale: 0 };
+  private readonly itemBurst = new ItemBurstSystem(this.scene);
   private readonly boxAnims: BoxAnim[];
   private readonly entities = new Map<number, THREE.Mesh>();
   private dust: DustState;
@@ -209,12 +219,15 @@ export class GameRenderer {
       mesh.frustumCulled = false;
       this.scene.add(mesh);
     }
-    // Same MeshBasicMaterial + instancing as the kart spark pools, so it reuses their program.
-    this.boltTrail = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.13), new THREE.MeshBasicMaterial({ color: 0xffdc41 }),
-      BOLT_TRAIL_COUNT * 16);
+    // One instanced draw for every projectile tint, including the original bolt trail.
+    this.boltTrail = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.13), new THREE.MeshBasicMaterial({
+      toneMapped: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    }), BOLT_TRAIL_COUNT * 16);
     this.boltTrail.count = 0;
     this.boltTrail.frustumCulled = false;
     this.boltTrail.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.boltTrail.setColorAt(0, this.trailTint);
+    this.boltTrail.instanceColor!.setUsage(THREE.DynamicDrawUsage);
     this.scene.add(this.boltTrail);
     this.speedLines = new SpeedLines(canvas);
     this.dust = createDustState(initial.tick);
@@ -243,14 +256,9 @@ export class GameRenderer {
   }
 
   /** Repaint karts by id (array index); missing karts are built, extra ones hidden. */
-  setRoster(karts: readonly { color: number }[]): void {
+  setRoster(karts: readonly { color: number; kartClass?: KartClass | undefined }[]): void {
     karts.forEach((kart, id) => {
-      if (!this.kartVisuals[id]) {
-        const visual = this.buildKart(kart.color);
-        this.kartVisuals[id] = visual;
-        this.scene.add(visual.root);
-      }
-      this.kartVisuals[id].paint.color.setHex(kart.color);
+      this.ensureKartVisual(id, kart.color, kart.kartClass ?? 'balanced').paint.color.setHex(kart.color);
     });
     this.kartVisuals.forEach((visual, id) => { visual.root.visible = id < karts.length; });
   }
@@ -267,93 +275,43 @@ export class GameRenderer {
     this.speedLines.resize(w, h);
   }
 
-  private buildKart(color: number): KartVisual {
-    const root = new THREE.Group();
-    root.rotation.order = 'YXZ';
-    const body = new THREE.Group();
-    root.add(body);
-    const paint = material(color);
-    const dark = material(0x243f43);
-    const ivory = material(0xfffce4);
-    const chassis = box(1.8, 0.48, 2.8, paint);
-    chassis.position.y = 0.65;
-    chassis.castShadow = true;
-    body.add(chassis);
-    const nose = box(1.3, 0.32, 1.3, paint);
-    nose.position.set(0, 0.97, 0.77);
-    body.add(nose);
-    const stripe = box(0.27, 0.02, 1.2, ivory);
-    stripe.position.set(0, 1.14, 0.77);
-    body.add(stripe);
-    const bumper = box(2.1, 0.22, 0.28, dark);
-    bumper.position.set(0, 0.55, 1.45);
-    body.add(bumper);
-    const rear = bumper.clone();
-    rear.position.z = -1.45;
-    body.add(rear);
-    const spoiler = box(2.3, 0.18, 0.5, paint);
-    spoiler.position.set(0, 1.2, -1.3);
-    body.add(spoiler);
-    for (const x of [-0.7, 0.7]) {
-      const support = box(0.12, 0.5, 0.15, dark);
-      support.position.set(x, 1, -1.3);
-      body.add(support);
-    }
-    const wheels: THREE.Mesh[] = [];
-    const wheelGeometry = new THREE.CylinderGeometry(0.43, 0.43, 0.36, 10);
-    const hubGeometry = new THREE.CylinderGeometry(0.19, 0.19, 0.38, 8);
-    for (const x of [-1.02, 1.02]) for (const z of [-0.95, 0.94]) {
-      const wheel = new THREE.Mesh(wheelGeometry, dark);
-      wheel.rotation.order = 'YXZ'; // yaw outermost: steering turns the axle, spin stays about the axle
-      wheel.rotation.z = Math.PI / 2;
-      wheel.position.set(x, 0.45, z);
-      const hub = new THREE.Mesh(hubGeometry, ivory);
-      wheel.add(hub);
-      body.add(wheel);
-      wheels.push(wheel);
-    }
-    const seat = box(0.8, 0.6, 0.65, dark);
-    seat.position.set(0, 1.05, -0.5);
-    body.add(seat);
-    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.36, 0.65, 7), ivory);
-    torso.position.set(0, 1.32, -0.22);
-    body.add(torso);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.46, 12, 8), paint);
-    head.position.set(0, 1.92, -0.18);
-    body.add(head);
-    const visor = new THREE.Mesh(new THREE.SphereGeometry(0.37, 10, 6), dark);
-    visor.scale.set(1, 0.52, 0.45);
-    visor.position.set(0, 1.93, 0.18);
-    body.add(visor);
-    const helmetStripe = box(0.16, 0.07, 0.67, ivory);
-    helmetStripe.position.set(0, 2.34, -0.18);
-    body.add(helmetStripe);
-    const steering = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.045, 4, 10), dark);
-    steering.position.set(0, 1.25, 0.45);
-    steering.rotation.x = -0.45;
-    body.add(steering);
-    // Batch small static details by material; only the separate chassis casts a shadow.
-    const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
-    const originals = new Set<THREE.BufferGeometry>();
-    for (const child of [...body.children]) {
-      if (!(child instanceof THREE.Mesh) || child === chassis || wheels.includes(child)) continue;
-      child.updateMatrix();
-      const mat = child.material as THREE.Material;
-      const parts = batches.get(mat) ?? [];
-      parts.push(child.geometry.clone().applyMatrix4(child.matrix));
-      batches.set(mat, parts);
-      originals.add(child.geometry);
-      body.remove(child);
-    }
-    for (const [mat, parts] of batches) {
-      const merged = mergeGeometries(parts);
-      if (merged) body.add(new THREE.Mesh(merged, mat));
-      parts.forEach((part) => part.dispose());
-    }
-    originals.forEach((geo) => geo.dispose());
+  private buildKart(color: number, kartClass: KartClass, number: number): KartVisual {
+    const parts = buildKartModel({ color, kartClass, number });
     const sparks = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.13), new THREE.MeshBasicMaterial({ color: 0x64e3ff }), 12);
-    root.add(sparks);
-    return { root, body, wheels, paint, sparks, hit: createHitTracker(), effects: attachKartEffects(root) };
+    parts.root.add(sparks);
+    return { ...parts, kartClass, sparks, hit: createHitTracker(), effects: attachKartEffects(parts.root),
+      speed: 0, brakeUntil: -Infinity };
+  }
+
+  private ensureKartVisual(id: number, color: number, kartClass: KartClass): KartVisual {
+    const old = this.kartVisuals[id];
+    if (old?.kartClass === kartClass) return old;
+    const visual = this.buildKart(color, kartClass, id + 1);
+    if (old) {
+      old.root.removeFromParent();
+      detachSharedItemMeshes(old.root);
+      // Only the cone geometry is shared; the two flame materials belong to this kart.
+      old.effects.flame.removeFromParent();
+      old.effects.flame.material.dispose();
+      old.effects.flameCore.material.dispose();
+      disposeObjectTree(old.root);
+    }
+    this.kartVisuals[id] = visual;
+    this.scene.add(visual.root);
+    if (id === 0 && this.ghost) {
+      const oldGhost = this.ghost;
+      this.setGhost(false);
+      this.setGhost(true);
+      // updateGhost may already have positioned this frame's ghost before update().
+      const ghost = this.ghost!;
+      ghost.root.position.copy(oldGhost.root.position);
+      ghost.root.rotation.copy(oldGhost.root.rotation);
+      ghost.root.visible = oldGhost.root.visible;
+      ghost.body.position.copy(oldGhost.body.position);
+      ghost.body.rotation.copy(oldGhost.body.rotation);
+      ghost.wheels.forEach((wheel, index) => wheel.rotation.copy(oldGhost.wheels[index].rotation));
+    }
+    return visual;
   }
 
   /** Builds (or disposes) the ghost kart; a course rebuild disposes it with the scene. */
@@ -373,18 +331,12 @@ export class GameRenderer {
     root.rotation.order = 'YXZ';
     const body = source.body.clone();
     const wheels = source.wheels.map((wheel) => body.children[source.body.children.indexOf(wheel)]);
-    const materials = new Map<THREE.Material, THREE.Material>();
+    const ghostMaterial = new THREE.MeshStandardMaterial({ color: 0x9cddff, roughness: 0.8, map: null,
+      transparent: true, opacity: 0.38, depthWrite: false });
     body.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
-      // Own every geometry and material so disposing the ghost never touches the source kart.
+      // The ghost owns its geometry and uses a single texture-free tint.
       object.geometry = object.geometry.clone();
-      const original = object.material as THREE.Material;
-      let ghostMaterial = materials.get(original);
-      if (!ghostMaterial) {
-        ghostMaterial = original.clone();
-        Object.assign(ghostMaterial, { transparent: true, opacity: 0.4, depthWrite: false });
-        materials.set(original, ghostMaterial);
-      }
       object.material = ghostMaterial;
       object.castShadow = false;
       object.receiveShadow = false;
@@ -430,21 +382,28 @@ export class GameRenderer {
   }
 
   /**
-   * `respawned`: karts whose pose jumped (a fall respawn) on any tick since the last frame. They
-   * are drawn at the new pose, and the local one cuts the camera. Defaults to this tick's events.
+   * `respawned`: all pose cuts since the prior frame, defaulting to this tick's events.
+   * `events`: new one-shot events since the previous draw, never reused on interpolated frames.
+   * An event array alone may also be supplied as the sixth argument.
    */
   update(state: RaceState, previous: RenderSnapshot, alpha: number, dt: number, mode: 'title' | 'lobby' | 'race' | 'results',
-    respawned: ReadonlySet<number> = respawnedKarts(state.events)): void {
+    respawnedOrEvents?: ReadonlySet<number> | readonly RaceEvent[], frameEvents: readonly RaceEvent[] = []): void {
+    const explicitCuts = respawnedOrEvents && 'has' in respawnedOrEvents;
+    const events = explicitCuts ? frameEvents : respawnedOrEvents ?? frameEvents;
+    const respawned = explicitCuts ? respawnedOrEvents : respawnedKarts(events.length ? events : state.events);
     if (state.trackId !== this.track.def.id) {
       throw new RangeError(`Renderer course ${this.track.def.id} does not match race course ${state.trackId}; recreate GameRenderer`);
     }
     this.elapsed += dt;
     this.course.update(state.time);
     this.updateDust(state, respawned);
-    if (mode !== this.lastMode) { this.cameraReady = false; this.lastMode = mode; }
+    const modeChanged = mode !== this.lastMode;
+    if (modeChanged) { this.cameraReady = false; this.lastMode = mode; }
     for (const kart of state.karts) {
-      const visual = this.kartVisuals[kart.id];
-      const prev = respawned.has(kart.id) ? kart : previous.karts[kart.id] ?? kart;
+      const visual = this.ensureKartVisual(kart.id, kart.color, kart.kartClass ?? 'balanced');
+      visual.root.visible = true;
+      const fell = respawned.has(kart.id);
+      const prev = fell ? kart : previous.karts[kart.id] ?? kart;
       visual.root.position.set(mix(prev.x, kart.x, alpha), mix(prev.y, kart.y, alpha), mix(prev.z, kart.z, alpha));
       visual.root.rotation.y = angleMix(prev.heading, kart.heading, alpha);
       visual.root.rotation.z = kartRotationZ(this.track, kart.trackDistance);
@@ -459,7 +418,7 @@ export class GameRenderer {
       for (const wheel of visual.wheels) wheel.rotation.x += kart.speed * dt / 0.43;
       const wheelYaw = frontWheelYaw(kart.steer);
       for (const index of FRONT_WHEEL_INDICES) visual.wheels[index]!.rotation.y = wheelYaw;
-      const sinceHit = hitElapsed(visual.hit, kart.spinTime, respawned.has(kart.id), this.elapsed);
+      const sinceHit = hitElapsed(visual.hit, kart.spinTime, fell, this.elapsed);
       visual.sparks.visible = kart.driftTime > 0.15 || sinceHit < HIT_SQUASH_TIME;
       if (visual.sparks.visible) {
         (visual.sparks.material as THREE.MeshBasicMaterial).color.setHex(kart.driftTime >= 1.5 ? 0xffae48 : kart.driftTime >= 0.65 ? 0x47dfff : 0xe2f7ea);
@@ -474,8 +433,22 @@ export class GameRenderer {
         visual.sparks.instanceMatrix.needsUpdate = true;
       }
       // Countdown reuses boostTime/auraTime for other meanings: flame and aura only render while racing.
-      updateKartEffects(visual.effects, racingEffectsKart(kart, state.phase), this.elapsed, state.time, this.reducedMotion, sinceHit);
+      const effectsKart = racingEffectsKart(kart, state.phase);
+      updateKartEffects(visual.effects, effectsKart, this.elapsed, state.time, this.reducedMotion, sinceHit);
+      // Hold the light briefly so frames between simulation ticks don't flicker.
+      if (fell || state.phase !== 'racing') visual.brakeUntil = -Infinity;
+      else if (visual.speed - kart.speed > 0.15) visual.brakeUntil = this.elapsed + 0.12;
+      visual.speed = kart.speed;
+      updateKartModelMotion(visual, { steer: kart.steer, speed: kart.speed,
+        braking: this.elapsed < visual.brakeUntil, drifting: kart.driftTime > 0,
+        boosting: effectsKart.boostTime > 0 || effectsKart.effects.autoTime > 0, reducedMotion: this.reducedMotion });
     }
+    if (mode === 'race') {
+      this.spawnItemBursts(state, events);
+    } else if (modeChanged) {
+      this.itemBurst.clear();
+    }
+    this.itemBurst.update(dt, this.reducedMotion);
     state.boxes.forEach((item, i) => {
       const presence = stepBoxAnim(this.boxAnims[i] ??= createBoxAnim(), item.respawnTime <= 0, dt);
       const t = this.reducedMotion ? 0 : this.elapsed;
@@ -514,19 +487,26 @@ export class GameRenderer {
     }
     let trail = 0;
     for (const item of state.projectiles) {
-      if (item.kind !== 'bolt') continue;
+      const tint = projectileTrailColor(item.kind);
+      if (tint === null) continue;
+      this.trailTint.setHex(tint);
       const mesh = this.entities.get(item.id)!;
+      const heading = angleMix(previous.entities.get(item.id)?.heading ?? item.heading, item.heading, alpha);
       for (let k = 0; k < BOLT_TRAIL_COUNT && trail < this.boltTrail.instanceMatrix.count; k++, trail++) {
-        const spark = boltTrailSpark(item.heading, k);
+        const spark = projectileTrailSpark(item.kind, heading, k, this.trailSpark);
         this.transform.position.set(mesh.position.x + spark.x, mesh.position.y, mesh.position.z + spark.z);
         this.transform.rotation.set(k, k * 2, 0);
         this.transform.scale.setScalar(spark.scale);
         this.transform.updateMatrix();
         this.boltTrail.setMatrixAt(trail, this.transform.matrix);
+        this.boltTrail.setColorAt(trail, this.trailTint);
       }
     }
     this.boltTrail.count = trail;
-    this.boltTrail.instanceMatrix.needsUpdate = true;
+    if (trail) {
+      this.boltTrail.instanceMatrix.needsUpdate = true;
+      this.boltTrail.instanceColor!.needsUpdate = true;
+    }
     for (const [id, mesh] of this.entities) if (!active.has(id)) {
       this.scene.remove(mesh);
       this.entities.delete(id);
@@ -534,7 +514,14 @@ export class GameRenderer {
     const player = state.karts.find((kart) => kart.id === this.localKartId);
     const playerVisual = player ? this.kartVisuals[this.localKartId] : undefined;
     let chaseStation: number | null = null;
-    if (mode === 'title' || mode === 'lobby' || !player || !playerVisual) {
+    if (mode === 'title' && playerVisual) {
+      // Keep the selected model clear of the title controls, not at the back of the wide lobby shot.
+      const p = playerVisual.root.position;
+      const heading = playerVisual.root.rotation.y + (this.reducedMotion ? 0 : Math.sin(this.elapsed * 0.45) * 0.15);
+      const s = Math.sin(heading), c = Math.cos(heading);
+      this.desiredCamera.set(p.x - s * 9 - c * 7, p.y + 6.7, p.z - c * 9 + s * 7);
+      this.desiredTarget.set(p.x + s * 2 + c * 2.4, p.y + 1.1, p.z + c * 2 - s * 2.4);
+    } else if (mode === 'lobby' || !player || !playerVisual) {
       const p = sampleTrack(this.track, this.track.length - 8);
       const orbit = this.reducedMotion ? 0 : Math.sin(this.elapsed * 0.08) * 0.12;
       const heading = Math.atan2(p.tx, p.tz) + orbit;
@@ -606,10 +593,11 @@ export class GameRenderer {
     }
     // The first course frame submits all three pools, even with no particles yet. Zero scale
     // prevents visible pixels; count=1 and disabled culling ensure an actual shader compilation.
-    if (!this.dustWarmed) {
+    const warmingPools = this.dustWarmed ? [] : [...Object.values(this.dustMeshes), this.boltTrail].filter(mesh => mesh.count === 0);
+    if (warmingPools.length) {
       this.transform.scale.setScalar(0);
       this.transform.updateMatrix();
-      for (const mesh of [...Object.values(this.dustMeshes), this.boltTrail]) {
+      for (const mesh of warmingPools) {
         mesh.count = 1;
         mesh.setMatrixAt(0, this.transform.matrix);
         mesh.instanceMatrix.needsUpdate = true;
@@ -627,9 +615,35 @@ export class GameRenderer {
       mesh.frustumCulled = culled;
       mesh.scale.copy(scale);
     }
-    if (!this.dustWarmed) {
-      for (const mesh of [...Object.values(this.dustMeshes), this.boltTrail]) mesh.count = 0;
-      this.dustWarmed = true;
+    for (const mesh of warmingPools) mesh.count = 0;
+    this.dustWarmed = true;
+  }
+
+  private spawnItemBursts(state: RaceState, events: readonly RaceEvent[]): void {
+    for (const event of events) {
+      if (event.type === 'storm') {
+        for (const kart of state.karts) {
+          if ((event.value ?? 0) & (1 << kart.id)) this.itemBurst.spawn('zap', kart.x, kart.y + 0.25, kart.z);
+        }
+        continue;
+      }
+      if (event.type === 'explode' && event.x !== undefined && event.z !== undefined) {
+        // The event carries world XZ, not height. A hit recipient disambiguates stacked road decks.
+        const target = state.karts.find(kart => (event.value ?? 0) & (1 << kart.id));
+        const p = projectToTrack(this.track, event.x, event.z, target?.trackDistance, target?.y);
+        const y = surfaceHeightAt(this.track, p.distance, p.offset);
+        this.itemBurst.spawn('explosion', event.x, y + 0.7, event.z);
+        continue;
+      }
+      const kind = EVENT_BURSTS[event.type];
+      const kart = state.karts[event.kartId];
+      if (!kind || !kart) continue;
+      if (kind === 'boost') {
+        this.itemBurst.spawn(kind, kart.x - Math.sin(kart.heading) * 1.4, kart.y + 0.55,
+          kart.z - Math.cos(kart.heading) * 1.4, (event.value ?? 0) >= 3 || event.type === 'auto_start' ? 0x65e5ff : undefined);
+      } else {
+        this.itemBurst.spawn(kind, kart.x, kart.y + 0.8, kart.z);
+      }
     }
   }
 
@@ -709,9 +723,8 @@ export class GameRenderer {
    *   kart flame mesh is disposed with the tree as before.
    */
   disposeScene(): void {
-    const shared: THREE.Object3D[] = [];
-    this.scene.traverse((object) => { if (object instanceof THREE.Mesh && object.userData.pose) shared.push(object); });
-    shared.forEach((object) => object.removeFromParent());
+    this.itemBurst.dispose();
+    detachSharedItemMeshes(this.scene);
     this.entities.clear();
     this.course.dispose();
     this.atmosphere?.dispose();

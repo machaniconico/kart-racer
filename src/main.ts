@@ -11,6 +11,7 @@ import { generateRoomCode } from './net/roomCode';
 import type { Transport } from './net/transport';
 import type { ImpairingTransport, ImpairmentProfile } from './net/impairedLink';
 import { GameRenderer } from './render/GameRenderer';
+import { itemScreenFlash } from './render/itemBurst';
 import { kartRotationZ } from './render/kartRoll';
 import { captureRenderSnapshot } from './render/snapshot';
 import type { RenderSnapshot } from './render/snapshot';
@@ -22,7 +23,7 @@ import { createRace, FIXED_DT, getAIInput, getTrack, projectToTrack, rollAt, sam
 import { widthAt } from './sim/corridor';
 import { DEFAULT_LAPS, isLapCount } from './sim/laps';
 import { isCpuLevel, isKartClass } from './sim';
-import type { CpuLevel, InputFrame, InputSource, KartClass, RacerSpec, RaceState, TrackId } from './sim';
+import type { CpuLevel, InputFrame, InputSource, KartClass, RacerSpec, RaceEvent, RaceState, TrackId } from './sim';
 import { GameUI } from './ui/GameUI';
 import type { PlayMode } from './ui/GameUI';
 import { GrandPrixUI } from './ui/GrandPrixUI';
@@ -135,6 +136,7 @@ function playerRacers(): RacerSpec[] | undefined {
 function setKartClass(next: string): void {
   if (screen !== 'title' || fatal || !isKartClass(next)) return;
   kartClass = next;
+  state.karts[0]!.kartClass = next;
   saveKartClass(next);
   ui.setKartClass(next);
 }
@@ -157,7 +159,11 @@ function taMedals(): Partial<Record<TrackId, TaMedal>> {
   return medals;
 }
 
-let state = createRace(seed(), { trackId: course, laps: soloLaps, cpuLevel });
+function createTitleDemo(trackId: TrackId): RaceState {
+  return createRace(seed(), { trackId, laps: soloLaps, cpuLevel, racers: playerRacers() });
+}
+
+let state = createTitleDemo(course);
 ui.setCourse(course, loadBest(course, getTrack(course).def.layoutVersion ?? 1, state.laps));
 const cpuSource: InputSource = { sample: getAIInput };
 const soloSources: InputSource[] = state.karts.map((kart) => kart.id === 0 ? controls : cpuSource);
@@ -375,7 +381,7 @@ function title(): void {
   paused = false;
   accumulator = 0;
   const previousKarts = state.karts.length;
-  state = createRace(seed(), { trackId: titleTrack(), laps: soloLaps, cpuLevel });
+  state = createTitleDemo(titleTrack());
   previous = captureRenderSnapshot(state);
   if (renderer && !fatal && renderer.getTrackId() !== state.trackId) recreateRenderer(localId);
   else if (wasOnline || previousKarts !== state.karts.length) renderer?.setRoster(state.karts);
@@ -392,7 +398,7 @@ function selectCourse(id: TrackId): void {
   if (screen !== 'title' || fatal || id === course || !TRACK_IDS.includes(id)) return;
   course = id;
   // The title background shows the selected course.
-  state = createRace(seed(), { trackId: course, laps: soloLaps, cpuLevel });
+  state = createTitleDemo(course);
   previous = captureRenderSnapshot(state);
   if (renderer && renderer.getTrackId() !== state.trackId) recreateRenderer(localId);
   ui.setCourse(course, loadBest(course, getTrack(course).def.layoutVersion ?? 1, state.laps));
@@ -406,7 +412,7 @@ function titleTrack(): TrackId {
 
 function showTitleTrack(): void {
   if (state.trackId === titleTrack()) return;
-  state = createRace(seed(), { trackId: titleTrack(), laps: soloLaps, cpuLevel });
+  state = createTitleDemo(titleTrack());
   previous = captureRenderSnapshot(state);
   if (renderer && !fatal && renderer.getTrackId() !== state.trackId) recreateRenderer(localId);
 }
@@ -807,7 +813,7 @@ root.querySelector('#laps-select')?.addEventListener('change', (event) => {
   const laps = Number(event.target.value);
   if (!isLapCount(laps)) return;
   soloLaps = laps;
-  state = createRace(seed(), { trackId: titleTrack(), laps: soloLaps, cpuLevel });
+  state = createTitleDemo(titleTrack());
   previous = captureRenderSnapshot(state);
   ui.setLaps(laps, loadBest(course, getTrack(course).def.layoutVersion ?? 1, state.laps));
   showTimeAttackBest();
@@ -919,6 +925,7 @@ function frame(now: number): void {
   frameGapLast = now;
   const elapsed = Math.min(Math.max((now - lastTime) / 1000, 0), 0.1);
   lastTime = now;
+  const frameEvents: RaceEvent[] = [];
   if (mode === 'guest') {
     const session = guest;
     if (!fatal && screen === 'race' && session) {
@@ -937,6 +944,7 @@ function frame(now: number): void {
         guestAlpha = view.alpha;
         respawned = new Set(view.respawned);
         respawnedFor = previous;
+        frameEvents.push(...state.events);
         audio.playEvents(state.events);
         ui.noteEvents(state.events);
         audio.update(state);
@@ -956,6 +964,7 @@ function frame(now: number): void {
       const inputs: InputFrame[] = state.karts.map((kart) =>
         mode === 'solo' && autoRun && kart.id === 0 ? getAIInput(state, kart.id) : inputSources[kart.id].sample(state, kart.id));
       stepOnce(inputs);
+      frameEvents.push(...state.events);
       for (const event of state.events) if (event.type === 'fall') respawned.add(event.kartId);
       audio.playEvents(state.events);
       ui.noteEvents(state.events);
@@ -970,6 +979,10 @@ function frame(now: number): void {
     host?.frame(); // Keeps RTT probes running in the lobby and results.
     guest?.frame(); // A connecting guest (still solo mode) needs its timeout/PING too.
   }
+  if (screen === 'race' && frameEvents.length) {
+    const flash = itemScreenFlash(frameEvents, localId);
+    if (flash) ui.flashScreen(flash.color, flash.intensity);
+  }
   const draw = rendererRebuild.frame(() => {
     if (screen === 'lobby' && renderer && !fatal && renderer.getTrackId() !== state.trackId) recreateRenderer(localId);
   });
@@ -980,7 +993,7 @@ function frame(now: number): void {
     renderer.updateGhost(showGhost ? ghost!.state.karts[0]! : null, showGhost ? ghostPrevious?.karts[0] ?? null : null, drawAlpha, paused ? 0 : elapsed,
       ghostRespawned && respawnedFor === previous);
     renderer.update(state, previous, drawAlpha, paused ? 0 : elapsed, rendererScreen(),
-      respawnedFor === previous ? respawned : new Set());
+      respawnedFor === previous ? respawned : new Set(), frameEvents);
   }
   frameId = requestAnimationFrame(frame);
 }

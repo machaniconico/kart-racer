@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { createRace } from '../sim/race';
-import { attachKartEffects, boxCoreRadius, createBoxAnim, createEntityMesh, createWarmupMeshes, entityPose, boltTrailSpark, createHitTracker, hitElapsed, hitSquash, stepBoxAnim, updateKartEffects } from './itemVisuals';
+import { attachKartEffects, BOLT_TRAIL_COUNT, boxCoreRadius, createBoxAnim, createEntityMesh, createWarmupMeshes, entityPose, boltTrailSpark, createHitTracker, hitElapsed, hitSquash, projectileTrailColor, projectileTrailSpark, stepBoxAnim, updateKartEffects } from './itemVisuals';
 
 function kartVisual() {
   const root = new THREE.Group();
@@ -70,6 +70,45 @@ describe('kart item effects', () => {
     updateKartEffects(effects, kart, 3);
     expect(effects.flame.visible).toBe(true);
     expect(effects.flame.material.color.getHex()).toBe(0xffd863);
+  });
+
+  it('cycles Standard material emissive while preserving its original state', () => {
+    const root = new THREE.Group();
+    const material = new THREE.MeshStandardMaterial({ emissive: 0x102030, emissiveIntensity: 0.2 });
+    root.add(new THREE.Mesh(new THREE.BoxGeometry(), [material, material]));
+    const effects = attachKartEffects(root);
+    const kart = createRace(42).karts[0];
+    expect(effects.auraMaterials).toHaveLength(1);
+    kart.effects.auraTime = 3;
+    updateKartEffects(effects, kart, 0, 0, false);
+    const first = material.emissive.getHex();
+    updateKartEffects(effects, kart, 0.5, 0, false);
+    expect(material.emissive.getHex()).not.toBe(first);
+    expect(material.emissiveIntensity).toBeGreaterThan(0.4);
+    kart.effects.auraTime = 0;
+    updateKartEffects(effects, kart, 1, 0, false);
+    expect(material.emissive.getHex()).toBe(0x102030);
+    expect(material.emissiveIntensity).toBe(0.2);
+  });
+
+  it('adds a contrasting flame lick to both boost modes', () => {
+    const { effects, kart } = kartVisual();
+    const core = effects.flame.children[0] as THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>;
+    expect(core).toBeInstanceOf(THREE.Mesh);
+    kart.boostTime = 1;
+    updateKartEffects(effects, kart, 0, 0, false);
+    const boostColor = core.material.color.getHex();
+    const firstScale = core.scale.y;
+    expect(boostColor).not.toBe(effects.flame.material.color.getHex());
+    updateKartEffects(effects, kart, 0.12, 0, false);
+    expect(core.scale.y).not.toBe(firstScale);
+    kart.effects.autoTime = 1;
+    updateKartEffects(effects, kart, 0.2, 0, true);
+    const stillScale = core.scale.y;
+    expect(core.material.color.getHex()).not.toBe(boostColor);
+    expect(core.material.color.getHex()).not.toBe(effects.flame.material.color.getHex());
+    updateKartEffects(effects, kart, 1, 0, true);
+    expect(core.scale.y).toBe(stillScale);
   });
 
   it('keeps per-kart flame colors and aura state independent', () => {
@@ -182,6 +221,36 @@ describe('item box and hit animation', () => {
     updateKartEffects(effects, kart, 0.2, 0.2, true);
     expect(effects.ring.scale.x).toBeCloseTo(1);
     expect(effects.ring.material).toBe(createEntityMesh('bolt').material);
+  });
+
+  it('animates a tilted rainbow ring and stops it with reduced motion', () => {
+    const { effects, kart } = kartVisual();
+    const tilt = effects.ring.children[0] as THREE.Mesh<THREE.TorusGeometry, THREE.MeshBasicMaterial>;
+    expect(tilt).toBeInstanceOf(THREE.Mesh);
+    expect(tilt.rotation.x).not.toBe(0);
+    kart.effects.auraTime = 3;
+    updateKartEffects(effects, kart, 0, 0, false);
+    const startColor = tilt.material.color.getHex();
+    updateKartEffects(effects, kart, 0.5, 0, false);
+    expect(effects.ring.rotation.z).not.toBe(0);
+    expect(tilt.material.color.getHex()).not.toBe(startColor);
+    updateKartEffects(effects, kart, 1, 0, true);
+    const stillColor = tilt.material.color.getHex();
+    updateKartEffects(effects, kart, 1.5, 0, true);
+    expect(effects.ring.rotation.z).toBe(0);
+    expect(tilt.material.color.getHex()).toBe(stillColor);
+  });
+
+  it('gives seekers and skycomets distinct reusable trail calculations', () => {
+    expect(BOLT_TRAIL_COUNT).toBe(4);
+    expect(projectileTrailColor('bolt')).toBe(0xffdc41);
+    expect(projectileTrailColor('seeker')).toBe(0xff5340);
+    expect(projectileTrailColor('skycomet')).toBe(0x64e5ff);
+    expect(projectileTrailColor('bomb')).toBeNull();
+    const out = { x: 0, z: 0, scale: 0 };
+    expect(projectileTrailSpark('bolt', 0.2, 3, out)).toBe(out);
+    expect(out).toEqual(boltTrailSpark(0.2, 3));
+    expect(projectileTrailSpark('skycomet', 0, 3, out).z).toBeLessThan(boltTrailSpark(0, 3).z);
   });
 
   it('lays bolt trail sparks behind the heading, shrinking', () => {

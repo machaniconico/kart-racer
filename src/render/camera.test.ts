@@ -47,7 +47,7 @@ const renderers = new Map<TrackId, { renderer: GameRenderer; state: RaceState }>
 beforeAll(() => {
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false }), devicePixelRatio: 1 });
   vi.stubGlobal('document', {
-    createElement: () => ({ width: 0, height: 0, getContext: () => ({ fillRect() {}, fillText() {} }) }),
+    createElement: () => ({ width: 0, height: 0, getContext: () => ({ fillRect() {}, fillText() {}, strokeRect() {} }) }),
   });
 });
 afterAll(() => {

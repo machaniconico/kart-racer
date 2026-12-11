@@ -106,7 +106,7 @@ describe('GameRenderer dust integration', () => {
 
   it('warms exactly once, renders fixed materials under reduced motion, and disposes all pool resources', () => {
     vi.stubGlobal('window', { matchMedia: (query: string) => ({ matches: query.includes('reduced-motion') }), devicePixelRatio: 1 });
-    vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({ fillRect() {}, fillText() {} }) }) });
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({ fillRect() {}, fillText() {}, strokeRect() {} }) }) });
     const frames: { counts: number[]; scales: number[] }[] = [];
     const drivingFrames: { visible: boolean; scale: number; culled: boolean }[][] = [];
     let drivingMeshes: THREE.Mesh[] = [];
@@ -142,7 +142,7 @@ describe('GameRenderer dust integration', () => {
     render();
     expect(frames[1].counts).toEqual([0, 0, 0]);
     expect(meshes.map(mesh => mesh.instanceMatrix.count)).toEqual([128, 64, 240]);
-    expect(meshes.map(mesh => (mesh.material as THREE.MeshBasicMaterial).color.getHex())).toEqual([0xd8caa8, 0xf0f0f0, 0x1a1410]);
+    expect(meshes.map(mesh => (mesh.material as THREE.MeshBasicMaterial).color.getHex())).toEqual([0xb8d48c, 0xf0f0f0, 0x1a1410]);
     for (const mesh of meshes) {
       expect(mesh.material).toBeInstanceOf(THREE.MeshBasicMaterial);
       expect(mesh.material).toMatchObject({ transparent: true, depthWrite: false, vertexColors: false });

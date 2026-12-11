@@ -15,7 +15,7 @@ const canvas = { clientWidth: 640, clientHeight: 360 } as HTMLCanvasElement;
 beforeAll(() => {
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false }), devicePixelRatio: 1 });
   vi.stubGlobal('document', {
-    createElement: () => ({ width: 0, height: 0, getContext: () => ({ fillRect() {}, fillText() {} }) }),
+    createElement: () => ({ width: 0, height: 0, getContext: () => ({ fillRect() {}, fillText() {}, strokeRect() {} }) }),
   });
 });
 afterAll(() => vi.unstubAllGlobals());
