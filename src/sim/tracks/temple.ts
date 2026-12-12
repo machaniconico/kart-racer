@@ -6,7 +6,7 @@ import { BASE_ROAD_HALF_WIDTH, BASE_WALL_HALF_WIDTH, WIDTH_SCALE } from './width
 const base = { roadHalfWidth: BASE_ROAD_HALF_WIDTH, wallHalfWidth: BASE_WALL_HALF_WIDTH };
 const layout: TrackDef = {
   id: 'temple', name: 'SUNKEN TEMPLE', layoutVersion: 1, themeId: 'temple',
-  traits: { driftChargeScale: 1.15, jumpDurationScale: 1.15 },
+  traits: { driftChargeScale: 1.05 },
   // Enter the sunken courtyard, climb the eastern shrines, cross its raised
   // causeway, then weave through the jungle terraces back to the start.
   controlPoints: [

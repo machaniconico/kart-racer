@@ -47,7 +47,7 @@ points.push([-390, 12, 0]);
 
 const layout: TrackDef = {
   id: 'velodrome', name: 'WALL BOWL', layoutVersion: 1, themeId: 'velodrome',
-  traits: { topSpeedScale: 1.07, driftChargeScale: 1.15 },
+  traits: { driftChargeScale: 1.15 },
   controlPoints: points, scale: 1, samplesPerSegment: 16,
   roadHalfWidth: BASE_ROAD_HALF_WIDTH, wallHalfWidth: BASE_WALL_HALF_WIDTH,
   physics: { maxRoll: 0.85 }, checkpointCount: 24,

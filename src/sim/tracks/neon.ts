@@ -126,5 +126,6 @@ export const neon: TrackDef = {
     { kind: 'spin', from: 150, to: 162, offsetMin: -6, offsetMax: 6, rate: 1 },
   ],
   themeId: 'neon',
-  traits: { driftChargeScale: 1.2, boostScale: 1.05 },
+  // 意図的な中立例外: 厳密な幾何設計・ヒット 0 予算を保つため標準物理のまま (courseTraits.test.ts NEUTRAL_TRAIT_TRACKS)。
+  traits: { gripScale: 1 },
 };

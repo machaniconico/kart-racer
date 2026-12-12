@@ -751,7 +751,7 @@ describe('protocol layout fingerprint', () => {
     // the v20 bump lands in M12-30 before any release, so v19 clients never see this course data.
     pinned[19] = 1025770887;
     pinned[20] = 1018693773; // M12-32: measured with the completed AQUEDUCT definition.
-    pinned[21] = 780882819; // Includes CourseTraits.
+    pinned[21] = 3518264304; // Includes CourseTraits.
     const legacy = definitions.map(({ traits: _traits, ...def }) => def);
     // Traits are part of the v21 handshake; historical pins still protect legacy geometry and physics.
     expect(Number.parseInt(fingerprint(legacy.slice(0, 20)), 16)).toBe(pinned[19]);

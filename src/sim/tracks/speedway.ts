@@ -4,7 +4,7 @@ import { BASE_ROAD_HALF_WIDTH, BASE_WALL_HALF_WIDTH } from './widths';
 
 const layout: TrackDef = {
   id: 'speedway', name: 'THUNDER OVAL', layoutVersion: 1, themeId: 'speedway',
-  traits: { topSpeedScale: 1.07, boostScale: 1.05 },
+  traits: { topSpeedScale: 1.05 },
   // Two 752 m straights joined by long, elliptical stadium turns.
   // Tighter entries and exits let CPUs build drift boosts before each straight.
   // Collinear approach points keep the long straights and start seam flat.

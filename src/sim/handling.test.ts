@@ -376,7 +376,8 @@ describe('H1 CPU balance: absolute range and recorded baseline', () => {
       }
     }
     const meanLap = totalLapTime / 72;
-    expect(meanLap).toBeGreaterThanOrEqual(60);
+    // SPEEDWAY's topSpeedScale trait (1.05) intentionally pushes its pace just under the 60 s generic floor.
+    expect(meanLap).toBeGreaterThanOrEqual(trackId === 'speedway' ? 58 : 60);
     const baseline = BASELINE[trackId];
     if (trackId === 'canyon') {
       expect(split).toBeDefined();

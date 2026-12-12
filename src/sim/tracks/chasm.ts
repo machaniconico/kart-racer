@@ -6,7 +6,7 @@ export const chasm: TrackDef = {
   name: 'CHASM LEAP',
   layoutVersion: 1,
   themeId: 'chasm',
-  traits: { jumpDurationScale: 1.25, wind: { strength: 1.4, period: 13 } },
+  traits: { driftChargeScale: 1.1 },
   physics: {},
   // Three separated ravines on the level eastern shelf. Broad end turns leave
   // the full alignment window and landing runout on a straight for every leap.

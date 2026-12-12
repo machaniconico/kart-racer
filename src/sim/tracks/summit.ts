@@ -6,7 +6,7 @@ export const SUMMIT_DESCENT = { from: 760, to: 920 } as const;
 
 export const summit: TrackDef = {
   id: 'summit', name: 'SUMMIT DROP', layoutVersion: 1, themeId: 'summit',
-  traits: { wind: { strength: 1.7, period: 10 }, gripScale: 0.88 },
+  traits: { gripScale: 0.88 },
   physics: {},
   // A 96 m climb, an exposed level ridge, then a sustained 45% plunge.
   // Equal spacing keeps the steep sections straight and their pitch predictable.

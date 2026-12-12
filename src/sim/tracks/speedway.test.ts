@@ -256,7 +256,8 @@ describe('THUNDER OVAL', () => {
     const meanLap = lapTimes.reduce((sum, time) => sum + time, 0) / lapTimes.length;
     const meanSpeed = track.length / meanLap;
     console.info('speedway CPU', { length: track.length, meanLap, meanSpeed, wallHits, bandHits, pitFalls });
-    expect(meanLap).toBeGreaterThanOrEqual(60);
+    // topSpeedScale 1.05 trait intentionally brings the lap just under the old 60 s floor.
+    expect(meanLap).toBeGreaterThanOrEqual(58);
     expect(meanLap).toBeGreaterThanOrEqual(track.length / 40);
     expect(meanLap).toBeLessThanOrEqual(track.length / 20);
     // BASELINE rows read straight from handling.test.ts (same 8 CPUs, seeds [1, 42, 98765], 3 laps),

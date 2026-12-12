@@ -5,7 +5,7 @@ export const VOLCANO_LENGTH = 2265.6342550196605;
 
 export const volcano: TrackDef = {
   id: 'volcano', name: 'EMBER CALDERA', layoutVersion: 1, themeId: 'volcano',
-  traits: { topSpeedScale: 1.03, boostScale: 1.06 },
+  traits: { boostScale: 1.06 },
   // Lower lava shelf, two climbing switchbacks, basalt bridge, then the falling ridge.
   controlPoints: [
     [-183.5, 4, 0], [-100, 4, 0], [0, 4, 0], [100, 4, 0], [200, 4, 0],

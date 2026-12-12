@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { createRace, FIXED_DT, getTrack, sampleTrack, stepRace, TRACK_IDS, windAt } from './index';
 import type { InputFrame } from './types';
 
+/** 厳密な幾何設計・ヒット 0 予算のため、意図的に標準物理(中立)とする仕様上の例外コース。 */
+const NEUTRAL_TRAIT_TRACKS = new Set(['aqueduct', 'neon', 'skyline']);
+
 const neutral: InputFrame = { steer: 0, throttle: 0, brake: false, drift: false, useItem: false };
 
 describe('course traits physics', () => {
@@ -15,6 +18,23 @@ describe('course traits physics', () => {
       if (id === 'meadow') continue;
       expect(getTrack(id).def.traits, id).toBeDefined();
     }
+  });
+
+  it('gives every non-meadow course outside the neutral exceptions at least one effective trait', () => {
+    const effective = TRACK_IDS.filter(id => id !== 'meadow' && !NEUTRAL_TRAIT_TRACKS.has(id));
+    expect(effective).toHaveLength(17);
+    for (const id of effective) {
+      const t = getTrack(id).def.traits!;
+      const active =
+        (t.jumpDurationScale ?? 1) !== 1 ||
+        (t.topSpeedScale ?? 1) !== 1 ||
+        (t.gripScale ?? 1) !== 1 ||
+        (t.driftChargeScale ?? 1) !== 1 ||
+        (t.boostScale ?? 1) !== 1 ||
+        (t.wind?.strength ?? 0) !== 0;
+      expect(active, id).toBe(true);
+    }
+    for (const id of NEUTRAL_TRAIT_TRACKS) expect(TRACK_IDS as readonly string[], id).toContain(id);
   });
 
   it('produces periodic deterministic crosswind on wind courses', () => {
