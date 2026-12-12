@@ -58,6 +58,33 @@ describe('item effect rendering', () => {
     expect(spawn).toHaveBeenCalledTimes(2);
   });
 
+  it('tints each item event with its own vivid color and shape', () => {
+    const state = createRace(7, { karts: 2 });
+    const spawn = vi.spyOn(ItemBurstSystem.prototype, 'spawn');
+    const r = new GameRenderer(canvas, state, 0, { webgl: fakeWebGL() });
+    renderers.push(r);
+    const events: RaceEvent[] = [
+      { type: 'pickup', kartId: 0 }, { type: 'use', kartId: 0 }, { type: 'aura_start', kartId: 0 },
+      { type: 'block', kartId: 1 }, { type: 'hit', kartId: 1 },
+    ];
+    r.update(state, captureRenderSnapshot(state), 1, 0, 'race', new Set(), events);
+    expect(spawn.mock.calls.map(([kind, , , , color]) => [kind, color])).toEqual([
+      ['use', 0x52f2ff], ['use', 0xffe45e], ['shield', 0xff5ce6], ['shield', 0x4dffb8], ['hit', undefined],
+    ]);
+  });
+
+  it('draws a larger, glowing projectile trail with six sparks per projectile', () => {
+    const state = createRace(7);
+    const r = new GameRenderer(canvas, state, 0, { webgl: fakeWebGL() });
+    renderers.push(r);
+    const trail = (r as unknown as { boltTrail: THREE.InstancedMesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial> }).boltTrail;
+    expect(BOLT_TRAIL_COUNT).toBe(6);
+    expect(trail.geometry.parameters.radius).toBeGreaterThanOrEqual(0.2);
+    expect(trail.material.blending).toBe(THREE.AdditiveBlending);
+    expect(trail.material.toneMapped).toBe(false);
+    expect(trail.instanceMatrix.count).toBeGreaterThanOrEqual(BOLT_TRAIL_COUNT * 16);
+  });
+
   it('replaces only the changed kart and rebuilds its ghost without sharing the Canvas texture', () => {
     const state = createRace(7, { karts: 2 });
     const r = new GameRenderer(canvas, state, 0, { webgl: fakeWebGL() });
@@ -95,6 +122,50 @@ describe('item effect rendering', () => {
     frame();
     expect(trail.count).toBe(0);
     expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('follows prefers-reduced-motion changes mid-race and detaches its listener on dispose', () => {
+    const listeners = new Set<(event: { matches: boolean }) => void>();
+    const query = {
+      matches: false,
+      addEventListener: (_: string, fn: (event: { matches: boolean }) => void) => { listeners.add(fn); },
+      removeEventListener: (_: string, fn: (event: { matches: boolean }) => void) => { listeners.delete(fn); },
+    };
+    const media = vi.fn((q: string) => (q.includes('reduced-motion') ? query : { matches: false }));
+    vi.stubGlobal('window', { matchMedia: media, devicePixelRatio: 1 });
+    try {
+      const state = createRace(7);
+      const r = new GameRenderer(canvas, state, 0, { webgl: fakeWebGL() });
+      const motion = () => (r as unknown as { reducedMotion: boolean }).reducedMotion;
+      const burst = (r as unknown as { itemBurst: ItemBurstSystem }).itemBurst;
+      const burstUpdate = vi.spyOn(burst, 'update');
+      expect(motion()).toBe(false);
+      expect(listeners.size).toBe(1);
+      r.update(state, captureRenderSnapshot(state), 1, 1 / 60, 'race');
+      expect(burstUpdate).toHaveBeenLastCalledWith(1 / 60, false);
+      listeners.forEach(fn => fn({ matches: true }));
+      expect(motion()).toBe(true);
+      r.update(state, captureRenderSnapshot(state), 1, 1 / 60, 'race');
+      expect(burstUpdate).toHaveBeenLastCalledWith(1 / 60, true);
+      listeners.forEach(fn => fn({ matches: false }));
+      expect(motion()).toBe(false);
+      r.dispose();
+      expect(listeners.size).toBe(0);
+    } finally {
+      vi.stubGlobal('window', { matchMedia: () => ({ matches: false }), devicePixelRatio: 1 });
+    }
+  });
+
+  it('tolerates matchMedia lists without addEventListener (old Safari)', () => {
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: true }), devicePixelRatio: 1 });
+    try {
+      const state = createRace(7);
+      const r = new GameRenderer(canvas, state, 0, { webgl: fakeWebGL() });
+      expect((r as unknown as { reducedMotion: boolean }).reducedMotion).toBe(true);
+      expect(() => r.dispose()).not.toThrow();
+    } finally {
+      vi.stubGlobal('window', { matchMedia: () => ({ matches: false }), devicePixelRatio: 1 });
+    }
   });
 
   it('draws the item warm-up meshes once per WebGLRenderer, not again after a course rebuild', () => {

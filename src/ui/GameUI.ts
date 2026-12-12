@@ -252,7 +252,7 @@ export class GameUI {
     this.screenFlash?.cancel();
     overlay.style.backgroundColor = color;
     this.screenFlash = overlay.animate?.([{ opacity: Math.min(1, intensity) }, { opacity: 0 }],
-      { duration: 180, easing: 'ease-out' });
+      { duration: 260, easing: 'ease-out' });
   }
 
   show(screen: Screen): void {

@@ -242,7 +242,7 @@ describe('item box and hit animation', () => {
   });
 
   it('gives seekers and skycomets distinct reusable trail calculations', () => {
-    expect(BOLT_TRAIL_COUNT).toBe(4);
+    expect(BOLT_TRAIL_COUNT).toBe(6);
     expect(projectileTrailColor('bolt')).toBe(0xffdc41);
     expect(projectileTrailColor('seeker')).toBe(0xff5340);
     expect(projectileTrailColor('skycomet')).toBe(0x64e5ff);
@@ -255,11 +255,50 @@ describe('item box and hit animation', () => {
 
   it('lays bolt trail sparks behind the heading, shrinking', () => {
     const first = boltTrailSpark(0, 0);
-    const last = boltTrailSpark(0, 3);
+    const last = boltTrailSpark(0, BOLT_TRAIL_COUNT - 1);
     expect(first.z).toBeLessThan(0);
     expect(last.z).toBeLessThan(first.z);
     expect(last.scale).toBeLessThan(first.scale);
     expect(boltTrailSpark(Math.PI / 2, 0).x).toBeLessThan(0);
+  });
+
+  it('keeps every trail spark visible and gives faster projectiles bigger heads', () => {
+    for (const kind of ['bolt', 'seeker', 'skycomet'] as const) {
+      expect(projectileTrailSpark(kind, 0, BOLT_TRAIL_COUNT - 1).scale).toBeGreaterThan(0.3);
+    }
+    expect(projectileTrailSpark('bolt', 0, 0).scale).toBeGreaterThanOrEqual(1.4);
+    expect(projectileTrailSpark('skycomet', 0, 0).scale).toBeGreaterThan(projectileTrailSpark('seeker', 0, 0).scale);
+    expect(projectileTrailSpark('seeker', 0, 0).scale).toBeGreaterThan(projectileTrailSpark('bolt', 0, 0).scale);
+  });
+
+  it('enlarges boost and star flames, and holds a calm aura under reduced motion', () => {
+    const { effects, kart } = kartVisual();
+    kart.boostTime = 1;
+    updateKartEffects(effects, kart, 0, 0, false);
+    expect(effects.flame.scale.x).toBeGreaterThanOrEqual(1.4);
+    expect(effects.flame.scale.y).toBeGreaterThanOrEqual(1.5);
+    const boostLength = effects.flame.scale.y;
+    kart.effects.autoTime = 1;
+    updateKartEffects(effects, kart, 0, 0, false);
+    expect(effects.flame.scale.x).toBeGreaterThanOrEqual(2);
+    expect(effects.flame.scale.y).toBeGreaterThan(boostLength);
+    expect(effects.flame.material.toneMapped).toBe(false);
+    kart.effects.auraTime = 3;
+    updateKartEffects(effects, kart, 0.2, 0.2, false);
+    expect(effects.ring.scale.x).toBeGreaterThan(1.03);
+    updateKartEffects(effects, kart, 0.2, 0.2, true);
+    expect(effects.ring.scale.x).toBeCloseTo(1);
+  });
+
+  it('boosts the aura emissive glow above the old 0.6 base', () => {
+    const root = new THREE.Group();
+    const material = new THREE.MeshStandardMaterial({ emissive: 0x102030, emissiveIntensity: 0.2 });
+    root.add(new THREE.Mesh(new THREE.BoxGeometry(), material));
+    const effects = attachKartEffects(root);
+    const kart = createRace(42).karts[0];
+    kart.effects.auraTime = 3;
+    updateKartEffects(effects, kart, 0, 0, false);
+    expect(material.emissiveIntensity).toBeGreaterThanOrEqual(0.9);
   });
 
   it('warm-up meshes cover every entity look at zero scale', () => {

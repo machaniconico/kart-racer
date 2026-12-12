@@ -1,24 +1,42 @@
 import * as THREE from 'three';
 import type { RaceEvent } from '../sim/types';
 
-const STORM_FLASH = Object.freeze({ color: '#c1e7ff', intensity: 0.32 });
-const HIT_FLASH = Object.freeze({ color: '#ff6545', intensity: 0.24 });
-const GOLD_FLASH = Object.freeze({ color: '#ffd65c', intensity: 0.12 });
-const CYAN_FLASH = Object.freeze({ color: '#65e5ff', intensity: 0.15 });
+const STORM_FLASH = Object.freeze({ color: '#c1e7ff', intensity: 0.42 });
+const HIT_FLASH = Object.freeze({ color: '#ff6545', intensity: 0.3 });
+const AURA_FLASH = Object.freeze({ color: '#ff5ce6', intensity: 0.24 });
+const CYAN_FLASH = Object.freeze({ color: '#65e5ff', intensity: 0.22 });
+const GOLD_FLASH = Object.freeze({ color: '#ffd65c', intensity: 0.18 });
+const BLOCK_FLASH = Object.freeze({ color: '#4dffb8', intensity: 0.16 });
+const USE_FLASH = Object.freeze({ color: '#ffe45e', intensity: 0.16 });
 
-/** HUD priority is independent of event order. The sim calls the global lightning event `storm`. */
+/**
+ * HUD priority is independent of event order: storm > hit > aura_start > block > strong boost > use.
+ * Only the local kart's events flash, except the global lightning `storm`. The caller drops the
+ * flash entirely under prefers-reduced-motion (GameUI.flashScreen).
+ */
 export function itemScreenFlash(events: readonly RaceEvent[], localKartId: number): { color: string; intensity: number } | null {
   let hit = false;
+  let aura = false;
+  let block = false;
+  let use = false;
   let boost = 0;
   for (let i = 0; i < events.length; i++) {
     const event = events[i];
     if (event.type === 'storm') return STORM_FLASH;
     if (event.kartId !== localKartId) continue;
     if (event.type === 'hit') hit = true;
-    const value = event.value ?? 0;
+    else if (event.type === 'aura_start') aura = true;
+    else if (event.type === 'block') block = true;
+    else if (event.type === 'use') use = true;
+    const value = event.value !== undefined && Number.isFinite(event.value) ? event.value : 0;
     if (event.type === 'boost' && value > boost) boost = value;
   }
-  return hit ? HIT_FLASH : boost >= 3 ? CYAN_FLASH : boost >= 2 ? GOLD_FLASH : null;
+  if (hit) return HIT_FLASH;
+  if (aura) return AURA_FLASH;
+  if (block) return BLOCK_FLASH;
+  if (boost >= 3) return CYAN_FLASH;
+  if (boost >= 2) return GOLD_FLASH;
+  return use ? USE_FLASH : null;
 }
 
 export type BurstKind = 'use' | 'boost' | 'hit' | 'explosion' | 'zap' | 'shield';
@@ -122,7 +140,7 @@ class BurstPool {
 }
 
 const drawRing: DrawBurst = (slot, t, motion, matrix) => {
-  const radius = (0.55 + (1 - (1 - t) ** 3) * slot.radius) * motion;
+  const radius = (0.6 + (1 - (1 - t) ** 3) * slot.radius) * motion;
   matrix.makeScale(radius, 1, radius).setPosition(slot.x, slot.y, slot.z);
   return (1 - t) ** 2;
 };
@@ -144,11 +162,28 @@ const drawSpark: DrawBurst = (slot, t, motion, matrix) => {
   return 1 - t;
 };
 
+// Reused scratch objects keep per-frame column composition allocation-free.
+const UP = new THREE.Vector3(0, 1, 0);
+const columnQuaternion = new THREE.Quaternion();
+const columnPosition = new THREE.Vector3();
+const columnScale = new THREE.Vector3();
+
+/** Columns store height in `radius`, yaw in `vx` and base thickness in `vy`. */
 const drawColumn: DrawBurst = (slot, t, motion, matrix) => {
-  const height = 8 * motion;
-  const width = (1 - 0.75 * t) * motion;
-  matrix.makeScale(width, height, width).setPosition(slot.x, slot.y + height / 2, slot.z);
+  const height = slot.radius * motion;
+  const width = slot.vy * (1 - 0.75 * t) * motion;
+  columnQuaternion.setFromAxisAngle(UP, slot.vx);
+  matrix.compose(columnPosition.set(slot.x, slot.y + height / 2, slot.z), columnQuaternion, columnScale.set(width, height, width));
   return (1 - t) ** 2;
+};
+
+/** Blend toward white for the hot highlight layered over each tinted layer. */
+const whiten = (color: number, amount = 0.72): number => {
+  const mix = (shift: number) => {
+    const channel = (color >> shift) & 255;
+    return Math.round(channel + (255 - channel) * amount);
+  };
+  return (mix(16) << 16) | (mix(8) << 8) | mix(0);
 };
 
 /** Fixed-size world-space pools. Spawn/update only write preallocated slots and attributes. */
@@ -164,9 +199,9 @@ export class ItemBurstSystem {
 
   /** Attach to an untransformed scene root; x/y/z are the effect's world-space origin. */
   constructor(parent: THREE.Object3D) {
-    this.rings = new BurstPool(parent, new THREE.RingGeometry(0.84, 1, 32).rotateX(-Math.PI / 2), this.material, 12, drawRing);
-    this.cores = new BurstPool(parent, new THREE.IcosahedronGeometry(1, 1), this.material, 8, drawCore);
-    this.sparks = new BurstPool(parent, new THREE.OctahedronGeometry(1), this.material, 96, drawSpark);
+    this.rings = new BurstPool(parent, new THREE.RingGeometry(0.58, 1, 40).rotateX(-Math.PI / 2), this.material, 40, drawRing);
+    this.cores = new BurstPool(parent, new THREE.IcosahedronGeometry(1, 1), this.material, 24, drawCore);
+    this.sparks = new BurstPool(parent, new THREE.OctahedronGeometry(1), this.material, 256, drawSpark);
     const lightning = new THREE.CylinderGeometry(0.19, 0.31, 1, 5, 6);
     const vertices = lightning.getAttribute('position');
     for (let i = 0; i < vertices.count; i++) {
@@ -174,7 +209,7 @@ export class ItemBurstSystem {
       const level = Math.round((vertices.getY(i) + 0.5) * 6);
       if (level > 0 && level < 6) vertices.setX(i, vertices.getX(i) + (level % 2 ? 0.32 : -0.26));
     }
-    this.columns = new BurstPool(parent, lightning, this.material, 8, drawColumn);
+    this.columns = new BurstPool(parent, lightning, this.material, 36, drawColumn);
   }
 
   spawn(kind: BurstKind, x: number, y: number, z: number, color?: number): void {
@@ -183,40 +218,71 @@ export class ItemBurstSystem {
     switch (kind) {
       case 'explosion': {
         const tint = color ?? 0xff773d;
-        this.rings.spawn(x, y + 0.08, z, tint, 0.5, 6.2, motion);
-        this.cores.spawn(x, y, z, tint, 0.34, 2.4, motion);
-        this.scatter(x, y, z, tint, 24, 11, motion);
+        const hot = whiten(tint);
+        this.rings.spawn(x, y + 0.08, z, tint, 0.55, 8.5, motion);
+        this.rings.spawn(x, y + 0.12, z, hot, 0.4, 5.4, motion);
+        this.cores.spawn(x, y, z, tint, 0.4, 3.6, motion);
+        this.cores.spawn(x, y, z, hot, 0.26, 2, motion);
+        this.scatter(x, y, z, tint, 40, 12.5, motion);
         break;
       }
       case 'hit': {
         const tint = color ?? 0xff543c;
-        this.rings.spawn(x, y, z, tint, 0.34, 3.2, motion);
-        this.cores.spawn(x, y, z, tint, 0.25, 1.25, motion);
-        this.scatter(x, y, z, tint, 14, 8, motion);
+        this.rings.spawn(x, y, z, tint, 0.4, 4.4, motion);
+        this.rings.spawn(x, y + 0.05, z, whiten(tint), 0.3, 2.7, motion);
+        this.cores.spawn(x, y, z, tint, 0.3, 1.9, motion);
+        this.scatter(x, y, z, tint, 24, 9, motion);
         break;
       }
       case 'zap': {
         const tint = color ?? 0xc1e7ff;
-        this.columns.spawn(x, y, z, tint, 0.35, 1, motion);
-        this.rings.spawn(x, y + 0.08, z, tint, 0.33, 3.8, motion);
-        this.scatter(x, y, z, tint, 10, 7, motion);
+        const hot = whiten(tint, 0.85);
+        // Three thick bolts of different height/thickness, spread around the target and yawed apart.
+        this.column(x, y, z, tint, 0.4, 13, 0, 3.4, motion);
+        this.column(x + 1.15, y, z + 0.5, hot, 0.36, 12, 2.1, 2.7, motion);
+        this.column(x - 0.9, y, z - 0.85, tint, 0.38, 14, 4.2, 2.3, motion);
+        this.rings.spawn(x, y + 0.08, z, tint, 0.4, 5.6, motion);
+        this.rings.spawn(x, y + 0.12, z, hot, 0.3, 3.4, motion);
+        this.cores.spawn(x, y + 0.5, z, hot, 0.26, 1.6, motion);
+        this.scatter(x, y, z, tint, 24, 9.5, motion);
         break;
       }
       case 'shield': {
         const tint = color ?? 0x60ffb5;
-        this.rings.spawn(x, y, z, tint, 0.38, 2.8, motion);
-        this.scatter(x, y, z, tint, 10, 4.5, motion);
+        this.rings.spawn(x, y, z, tint, 0.48, 5, motion);
+        this.rings.spawn(x, y + 0.05, z, whiten(tint), 0.36, 3.1, motion);
+        this.cores.spawn(x, y, z, tint, 0.38, 1.7, motion);
+        this.column(x, y - 0.7, z, tint, 0.5, 8, 0.6, 1.5, motion);
+        this.scatter(x, y, z, tint, 22, 6, motion);
         break;
       }
-      case 'boost':
-        this.scatter(x, y, z, color ?? 0xffc641, 14, 9, motion);
+      case 'boost': {
+        const tint = color ?? 0xffc641;
+        // Sonic-boom pair: a wide shock ring chased by a white-hot one, plus a flash at the exhaust.
+        this.rings.spawn(x, y, z, tint, 0.42, 5, motion);
+        this.rings.spawn(x, y + 0.05, z, whiten(tint), 0.32, 3, motion);
+        this.cores.spawn(x, y, z, whiten(tint, 0.55), 0.3, 1.7, motion);
+        this.scatter(x, y, z, tint, 28, 12, motion);
         break;
-      case 'use':
-        this.scatter(x, y, z, color ?? 0xffef93, 10, 5, motion);
+      }
+      case 'use': {
+        const tint = color ?? 0xffe45e;
+        this.rings.spawn(x, y, z, tint, 0.55, 5.6, motion);
+        this.rings.spawn(x, y + 0.05, z, whiten(tint), 0.4, 3.5, motion);
+        this.cores.spawn(x, y, z, whiten(tint, 0.5), 0.34, 2, motion);
+        this.column(x, y - 0.75, z, tint, 0.55, 9.5, 1.3, 1.7, motion);
+        this.scatter(x, y, z, tint, 28, 8, motion);
         break;
+      }
     }
   }
 
+  private column(x: number, y: number, z: number, color: number, duration: number, height: number, yaw: number,
+    thickness: number, motion: number): void {
+    this.columns.spawn(x, y, z, color, duration, height, motion, yaw, thickness, 0);
+  }
+
+  /** Large fast sparks (0.22-0.34) thrown in a golden-angle fan so overlapping bursts don't align. */
   private scatter(x: number, y: number, z: number, color: number, count: number, speed: number, motion: number): void {
     const turn = Math.PI * 2;
     const phase = this.sparkPhase;
@@ -224,8 +290,8 @@ export class ItemBurstSystem {
     for (let i = 0; i < count; i++) {
       const angle = phase + i * turn / count;
       const radial = speed * (0.62 + (i % 5) * 0.095);
-      this.sparks.spawn(x, y, z, color, 0.44 + (i % 4) * 0.045, 0.13 + (i % 3) * 0.045, motion,
-        Math.cos(angle) * radial, 2.8 + (i % 6) * 0.56, Math.sin(angle) * radial);
+      this.sparks.spawn(x, y, z, color, 0.46 + (i % 4) * 0.04, 0.22 + (i % 4) * 0.04, motion,
+        Math.cos(angle) * radial, 3.4 + (i % 6) * 0.62, Math.sin(angle) * radial);
     }
   }
 

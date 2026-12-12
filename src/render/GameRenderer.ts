@@ -115,9 +115,16 @@ function detachSharedItemMeshes(root: THREE.Object3D): void {
   shared.forEach(object => object.removeFromParent());
 }
 
-const EVENT_BURSTS: Partial<Record<RaceEvent['type'], BurstKind>> = {
-  pickup: 'use', use: 'use', boost: 'boost', auto_start: 'boost', hit: 'hit',
-  block: 'shield', aura_start: 'shield',
+/** Burst shape plus a vivid per-event tint; an absent color falls back to the burst's own default. */
+interface EventBurst { kind: BurstKind; color?: number }
+export const EVENT_BURSTS: Partial<Record<RaceEvent['type'], EventBurst>> = {
+  pickup: { kind: 'use', color: 0x52f2ff },
+  use: { kind: 'use', color: 0xffe45e },
+  boost: { kind: 'boost' },
+  auto_start: { kind: 'boost' },
+  hit: { kind: 'hit' },
+  block: { kind: 'shield', color: 0x4dffb8 },
+  aura_start: { kind: 'shield', color: 0xff5ce6 },
 };
 
 interface KartVisual extends KartModelParts {
@@ -174,7 +181,10 @@ export class GameRenderer {
   private cameraReady = false;
   private lastMode = '';
   private readonly speedLines: SpeedLines;
-  private reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /** Kept so prefers-reduced-motion changes mid-race are followed; the listener is removed in dispose(). */
+  private readonly motionQuery: MediaQueryList | undefined = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  private reducedMotion = this.motionQuery?.matches ?? false;
+  private readonly onMotionChange = (event: { matches: boolean }): void => { this.reducedMotion = event.matches; };
   /** False when the WebGLRenderer was passed in; dispose() then leaves it (and its program cache) to the owner. */
   private owned: boolean;
 
@@ -185,6 +195,7 @@ export class GameRenderer {
     const theme = themes[this.track.def.themeId];
     const mobile = window.matchMedia('(pointer: coarse)').matches;
     this.owned = !options?.webgl;
+    this.motionQuery?.addEventListener?.('change', this.onMotionChange);
     this.renderer = options?.webgl ?? new THREE.WebGLRenderer({ canvas, antialias: !mobile, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = mobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
@@ -220,8 +231,8 @@ export class GameRenderer {
       this.scene.add(mesh);
     }
     // One instanced draw for every projectile tint, including the original bolt trail.
-    this.boltTrail = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.13), new THREE.MeshBasicMaterial({
-      toneMapped: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    this.boltTrail = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.22), new THREE.MeshBasicMaterial({
+      toneMapped: false, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending,
     }), BOLT_TRAIL_COUNT * 16);
     this.boltTrail.count = 0;
     this.boltTrail.frustumCulled = false;
@@ -635,14 +646,15 @@ export class GameRenderer {
         this.itemBurst.spawn('explosion', event.x, y + 0.7, event.z);
         continue;
       }
-      const kind = EVENT_BURSTS[event.type];
+      const burst = EVENT_BURSTS[event.type];
       const kart = state.karts[event.kartId];
-      if (!kind || !kart) continue;
+      if (!burst || !kart) continue;
+      const { kind } = burst;
       if (kind === 'boost') {
         this.itemBurst.spawn(kind, kart.x - Math.sin(kart.heading) * 1.4, kart.y + 0.55,
           kart.z - Math.cos(kart.heading) * 1.4, (event.value ?? 0) >= 3 || event.type === 'auto_start' ? 0x65e5ff : undefined);
       } else {
-        this.itemBurst.spawn(kind, kart.x, kart.y + 0.8, kart.z);
+        this.itemBurst.spawn(kind, kart.x, kart.y + 0.8, kart.z, burst.color);
       }
     }
   }
@@ -723,6 +735,7 @@ export class GameRenderer {
    *   kart flame mesh is disposed with the tree as before.
    */
   disposeScene(): void {
+    this.motionQuery?.removeEventListener?.('change', this.onMotionChange);
     this.itemBurst.dispose();
     detachSharedItemMeshes(this.scene);
     this.entities.clear();

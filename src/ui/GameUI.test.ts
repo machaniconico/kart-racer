@@ -315,16 +315,32 @@ describe('GameUI screen flash', () => {
     ui.flashScreen('#ffcd44', 0.4);
     expect(overlay.style.backgroundColor).toBe('#ffcd44');
     expect(animate).toHaveBeenCalledWith([{ opacity: 0.4 }, { opacity: 0 }], expect.objectContaining({ duration: expect.any(Number) }));
+    const duration = (animate.mock.calls[0] as unknown as [unknown, { duration: number }])[1].duration;
+    expect(duration).toBeGreaterThanOrEqual(240); // long enough to read the stronger item flashes
+    expect(duration).toBeLessThanOrEqual(400);
     ui.flashScreen('#ff5577', 2);
     expect(cancel).toHaveBeenCalledOnce();
     expect(overlay.style.backgroundColor).toBe('#ff5577');
     expect(animate).toHaveBeenLastCalledWith([{ opacity: 1 }, { opacity: 0 }], expect.anything());
   });
 
-  it('does not start a flash with reduced motion', () => {
-    const { ui, animate } = setup(true);
+  it('does not start a flash with reduced motion, even for the strongest item flash', () => {
+    const { ui, animate, overlay } = setup(true);
     ui.flashScreen('#fff', 0.4);
+    ui.flashScreen('#c1e7ff', 0.42);
+    ui.flashScreen('#ff5ce6', 0.24);
     expect(animate).not.toHaveBeenCalled();
+    expect(overlay.style.backgroundColor).not.toBe('#ff5ce6');
+  });
+
+  it('caps the overlay opacity at 1 and ignores non-positive or non-finite intensities', () => {
+    const { ui, animate } = setup();
+    ui.flashScreen('#fff', 0);
+    ui.flashScreen('#fff', NaN);
+    ui.flashScreen('#fff', -1);
+    expect(animate).not.toHaveBeenCalled();
+    ui.flashScreen('#4dffb8', 0.16);
+    expect(animate).toHaveBeenCalledWith([{ opacity: 0.16 }, { opacity: 0 }], expect.anything());
   });
 });
 
