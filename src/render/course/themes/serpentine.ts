@@ -1,17 +1,20 @@
+import * as kit from '../sceneryGeometry';
+import { anchors } from '../sceneryPlacement';
 import * as THREE from 'three';
 import { widthAt } from '../../../sim/corridor';
 import { sampleTrack } from '../../../sim/track';
 import type { Track } from '../../../sim/types';
 import type { CourseTheme, SceneryBudget } from '../CourseTheme';
-import { material, terrainHeight } from '../buildCourse';
+import { terrainHeight } from '../buildCourse';
 
 export const serpentinePalette = {
   orange: 0xe88932, red: 0xb83d36, rock: 0x777b80, sky: 0xb8cad5, ground: 0x806e4d,
 } as const;
 
 export const serpentine: CourseTheme = {
+  sky: { preset: 'dusk' },
   colors: {
-    sky: serpentinePalette.sky, skyTop: 0x728caa, skyBottom: 0xe8d8ba,
+    sky: serpentinePalette.sky, skyTop: 0x627ba2, skyBottom: 0xffcc8e,
     ground: serpentinePalette.ground, road: 0x62616a, shoulder: 0x9e8462,
     deck: 0x656a70, pillar: serpentinePalette.rock, line: 0xffe7b0,
     curb: [serpentinePalette.orange, 0xede0c2], rail: 0xa7acb0, post: 0x64584d,
@@ -30,7 +33,13 @@ export const serpentine: CourseTheme = {
   budget: { trees: 140, rocks: 64, flowers: 80 },
   atmosphere: { kind: 'wind', color: 0xeef5f0, secondaryColor: 0xc2d8cc, count: 110, size: 0.4, fallSpeed: 0.6, driftSpeed: 3.2, opacity: 0.48 },
   buildProps,
-  buildLandmarks() {},
+  buildLandmarks(track, scene) {
+    anchors(track, scene, 'overlook', kit.overlook(), [94, 885, 0.59 * track.length], 1, 3);
+    anchors(track, scene, 'retaining-walls',
+      kit.mesa().scale(2,5,5).translate(0,1.1,0),
+      [0.14,0.35,0.75].flatMap(f => Array.from({ length: 7 }, (_,i) => f*track.length+i*6)).flatMap(d => [d, d]),
+      -1, 2.2, 1, kit.finish(serpentinePalette.rock), 0, true);
+  },
 };
 
 function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): void {
@@ -50,10 +59,10 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
   let seed = 7107;
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
   const transform = new THREE.Object3D();
-  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.22, 0.4, 4, 5), material(0x66503e), budget.trees);
-  const crowns = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(2.8, 0), material(0xffffff), budget.trees);
-  const rocks = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), material(serpentinePalette.rock), budget.rocks);
-  const leaves = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 0.04, 5), material(0xffffff), budget.flowers);
+  const trunks = new THREE.InstancedMesh(kit.trunk(4,0.89).translate(0,-2,0), kit.finish(0x66503e), budget.trees);
+  const crowns = new THREE.InstancedMesh(kit.crown('wind'), kit.finish(), budget.trees);
+  const rocks = new THREE.InstancedMesh(kit.boulder(), kit.finish(serpentinePalette.rock), budget.rocks);
+  const leaves = new THREE.InstancedMesh(kit.fan().scale(1,0.08,1), kit.finish(), budget.flowers);
   trunks.name = 'serpentine:trunks'; crowns.name = 'serpentine:foliage';
   rocks.name = 'serpentine:rocks'; leaves.name = 'serpentine:fallen-leaves';
   trunks.castShadow = true; crowns.castShadow = true; rocks.castShadow = true;
@@ -66,7 +75,7 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
       const p = sampleTrack(track, distance), side = i % 2 ? -1 : 1;
       const size = 0.8 + random() * 0.6;
       // This also reserves the crown, whose centre shares the trunk's XZ position.
-      const radius = (mesh === trunks ? 3.5 : mesh === rocks ? 2.2 : 1) * size;
+      const radius = (mesh === trunks ? 5.5 : mesh === rocks ? 2.2 : 1) * size;
       for (let attempt = 0; attempt < 24; attempt++) {
         const offset = side * (widthAt(track, distance).wallHalfWidth + 10 + attempt * 6 + random() * 8);
         const x = p.x + p.nx * offset, z = p.z + p.nz * offset;

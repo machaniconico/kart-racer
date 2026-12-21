@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { boostFov, racingEffectsKart, type BoostFovInput } from './cameraFov';
 import { speedLineOpacity, SpeedLines } from './speedLines';
 
@@ -67,4 +67,34 @@ describe('racingEffectsKart', () => {
     }
     expect(racingEffectsKart(kart, 'racing')).toBe(kart);
   });
+});
+
+it('keeps wedges coherent across zero-time redraws and clears the overlay when hidden', () => {
+  const ctx = {
+    clearRect: vi.fn(), translate: vi.fn(), save: vi.fn(), restore: vi.fn(), fillRect: vi.fn(),
+    createRadialGradient: () => ({ addColorStop() {} }), fillStyle: '',
+    moveTo: vi.fn(), lineTo: vi.fn(), fill: vi.fn(), beginPath: vi.fn(),
+  };
+  const overlay = { style: {}, setAttribute() {}, getContext: () => ctx, remove: vi.fn() };
+  vi.stubGlobal('document', { createElement: () => overlay });
+  try {
+    const lines = new SpeedLines({ parentElement: {}, after() {} } as unknown as HTMLCanvasElement);
+    lines.resize(640, 360);
+    lines.update(1, 'boost', 0.05);
+    expect(ctx.fillStyle).toBe('#ffda79');
+    const points = ctx.moveTo.mock.calls.slice();
+    expect(points.length).toBeGreaterThan(0);
+    expect(ctx.lineTo).toHaveBeenCalledTimes(points.length * 2);
+    ctx.moveTo.mockClear();
+    lines.update(1, 'auto', 0);
+    expect(ctx.moveTo.mock.calls).toEqual(points);
+    expect(ctx.fillStyle).toBe('#64f7ff');
+    lines.update(0);
+    lines.update(0);
+    expect(ctx.clearRect).toHaveBeenCalledTimes(3);
+    lines.dispose();
+    expect(overlay.remove).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -5,6 +5,14 @@ import type { Barrier, SurfaceZone, Track, TrackProjection, TrackSample } from '
 import { widthAt } from '../../sim/corridor';
 import type { CourseTheme as BaseCourseTheme } from './CourseTheme';
 import { buildMotion } from './motion';
+import { CourseMaterials } from './courseMaterials';
+import { CourseLabels } from './courseLabels';
+import { courseSky, skyPreset } from './courseSky';
+import { roadUV, terrainUV } from './courseSurfaceUV';
+import { besideGrid } from './sceneryPlacement';
+import { grandstand, pitControl, pennant, horizon } from './sceneryGeometry';
+import { apexMarker, curbGeometry, gantry, paintedBatch, pillarGeometry, postGeometry, railGeometry, signFrame } from './trackFurniture';
+import { trackTurn } from '../cameraLookAhead';
 import { RoadIndex } from './roadIndex';
 
 // Keep compatibility with callers of the original theme contract.
@@ -35,12 +43,8 @@ function withinSpan(track: Track, distance: number, span: Span): boolean {
   return span.from <= span.to ? d >= span.from && d < span.to : d >= span.from || d < span.to;
 }
 
-export function material(color: number): THREE.MeshLambertMaterial {
-  return new THREE.MeshLambertMaterial({ color, flatShading: true });
-}
-
-function box(w: number, h: number, d: number, mat: THREE.Material): THREE.Mesh {
-  return new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+export function material(color: number): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color, roughness: 0.8, flatShading: true });
 }
 
 /** Match the shoulder slope used by the ground ribbons. */
@@ -114,7 +118,7 @@ function subtractFootprint(polygon: GroundPoint[], footprint: GroundPoint[]): Gr
 function ribbonGeometry(track: Track, roadIndex: RoadIndex, offsets: RibbonOffsets, lift = 0, slope = false,
   from = 0, to = track.length, boundaries: readonly number[] = [],
   cutouts: readonly SurfaceZone[] = [], omitted: readonly Span[] = []): THREE.BufferGeometry {
-  let positions: number[] = [];
+  let positions: number[] = [], uvs: number[] = [];
   let indices: number[] = [];
   let clipped = false;
   const footprints = slope && omitted.length ? deckFootprints(track) : [];
@@ -128,6 +132,7 @@ function ribbonGeometry(track: Track, roadIndex: RoadIndex, offsets: RibbonOffse
   for (const distance of distances) {
     const p = sampleTrack(track, distance);
     for (const [j, offset] of offsets(distance).entries()) {
+      if (!slope) uvs.push(...roadUV(track.length, distance, offset));
       positions.push(p.x + p.nx * offset, slope && j === 1 ? -1.35 : pointHeight(track, p, offset) + lift,
         p.z + p.nz * offset);
     }
@@ -200,6 +205,7 @@ function ribbonGeometry(track: Track, roadIndex: RoadIndex, offsets: RibbonOffse
         const clipped = [Math.max(left, Math.min(right, lo)), Math.max(left, Math.min(right, hi))];
         if (original[0] > original[1]) clipped.reverse();
         for (const offset of clipped) {
+          uvs.push(...roadUV(track.length, d, offset));
           positions.push(p.x + p.nx * offset, pointHeight(track, p, offset) + lift, p.z + p.nz * offset);
         }
       }
@@ -208,19 +214,23 @@ function ribbonGeometry(track: Track, roadIndex: RoadIndex, offsets: RibbonOffse
   }
   if (omitted.length || clipped) {
     // Compact away the original vertices replaced by clipped bank polygons.
-    const compact: number[] = [];
+    const compact: number[] = [], compactUV: number[] = [];
     const remap = new Map<number, number>();
     indices = indices.map(index => {
       if (!remap.has(index)) {
         remap.set(index, compact.length / 3);
+        if (!slope) compactUV.push(uvs[index * 2], uvs[index * 2 + 1]);
         compact.push(...positions.slice(index * 3, index * 3 + 3));
       }
       return remap.get(index)!;
     });
     positions = compact;
+    uvs = compactUV;
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  if (slope) terrainUV(geo);
+  else geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -240,11 +250,9 @@ function sectionDistances(track: Track, count: number, from = 0, to = track.leng
   return [...distances].sort((a, b) => a - b);
 }
 
-function ribbon(track: Track, roadIndex: RoadIndex, scene: THREE.Group, offsets: RibbonOffsets, color: number, lift = 0, slope = false,
-  cutouts: readonly SurfaceZone[] = [], omitted: readonly Span[] = []): THREE.Mesh {
+function ribbon(track: Track, roadIndex: RoadIndex, scene: THREE.Group, offsets: RibbonOffsets, mat: THREE.MeshStandardMaterial,
+  lift = 0, slope = false, cutouts: readonly SurfaceZone[] = [], omitted: readonly Span[] = []): THREE.Mesh {
   const geo = ribbonGeometry(track, roadIndex, offsets, lift, slope, 0, track.length, [], cutouts, omitted);
-  const mat = material(color);
-  mat.side = THREE.DoubleSide;
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   scene.add(mesh);
@@ -255,7 +263,7 @@ function ribbon(track: Track, roadIndex: RoadIndex, scene: THREE.Group, offsets:
 export interface Course {
   readonly group: THREE.Group;
   readonly sky: THREE.Mesh;
-  update(time: number): void;
+  update(time: number, reducedMotion?: boolean, skyTime?: number): void;
   dispose(): void;
 }
 
@@ -263,18 +271,20 @@ export function buildCourse(track: Track, theme: CourseTheme): Course {
   const roadIndex = new RoadIndex(track);
   const group = new THREE.Group();
   group.name = `course:${track.def.id}`;
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(600, 16, 12), new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    uniforms: { top: { value: new THREE.Color(theme.colors.skyTop) }, bottom: { value: new THREE.Color(theme.colors.skyBottom) } },
-    vertexShader: 'varying vec3 vPosition; void main(){vPosition=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
-    fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying vec3 vPosition; void main(){float t=smoothstep(-0.08,0.7,normalize(vPosition).y);gl_FragColor=vec4(mix(bottom,top,t),1.0);\n#include <colorspace_fragment>\n}',
-  }));
+  const sky = courseSky(theme);
   group.add(sky);
-  buildRoad(track, theme, group, roadIndex);
+  const preset = skyPreset(theme);
+  if (preset !== 'cave' && preset !== 'space')
+    sky.add(horizon(theme.fog.color, theme.colors.ground, theme.colors.skyBottom, track.length));
+  const materials = new CourseMaterials();
+  const splitLabels = (track.def.splits ?? []).flatMap(split => split.lanes.map(lane =>
+    (split.name ? split.name + ' ' : '') + (lane.risk ? 'SHORT' : 'SAFE')));
+  const labels = new CourseLabels(theme.colors, splitLabels);
+  const frames: THREE.BufferGeometry[] = [];
+  buildRoad(track, theme, group, roadIndex, materials, labels, frames);
   const surfaces = new Map<Exclude<SurfaceZone['kind'], 'spin' | 'fall'>, THREE.BufferGeometry[]>();
   for (const zone of track.def.surfaces) {
-    if (zone.kind === 'spin' || zone.kind === 'fall') continue;
+    if (zone.kind === 'spin' || zone.kind === 'fall' || (zone.kind === 'pit' && theme.terrain === 'suspended')) continue;
     // Sampling beyond length also handles a single zone crossing the finish line.
     const to = zone.to < zone.from ? zone.to + track.length : zone.to;
     const geometry = ribbonGeometry(track, roadIndex, d => {
@@ -286,14 +296,15 @@ export function buildCourse(track: Track, theme: CourseTheme): Course {
     parts.push(geometry);
     surfaces.set(zone.kind, parts);
   }
-  buildPitRims(track, theme, group, roadIndex);
+  buildPitRims(track, theme, group, roadIndex, materials);
   for (const [kind, parts] of surfaces) {
     const geometry = mergeGeometries(parts)!;
     parts.forEach(part => part.dispose());
     const color = kind === 'dirt' || kind === 'pit'
       ? theme.colors.surfaces[kind] ?? surfaceFallback[kind] : theme.colors.surfaces[kind];
-    const mat = material(color);
-    mat.side = THREE.DoubleSide;
+    const finish = kind !== 'pit' ? kind : track.def.themeId === 'volcano' ? 'lava'
+      : ['garden', 'bayou'].includes(track.def.themeId) ? 'water' : 'pit';
+    const mat = materials.get(finish, color, THREE.DoubleSide);
     mat.polygonOffset = true;
     mat.polygonOffsetFactor = -1;
     mat.polygonOffsetUnits = -1;
@@ -302,19 +313,46 @@ export function buildCourse(track: Track, theme: CourseTheme): Course {
     mesh.receiveShadow = true;
     group.add(mesh);
   }
-  buildBarriers(track, theme, group);
-  buildIslands(track, theme, group, roadIndex);
-  buildScenery(track, theme, group, roadIndex);
+  buildBarriers(track, theme, group, materials);
+  buildIslands(track, theme, group, roadIndex, materials, labels, frames);
+  if (frames.length) {
+    const signs = paintedBatch(frames, materials);
+    signs.name = 'sign-frames';
+    group.add(signs);
+  }
+  buildScenery(track, theme, group, roadIndex, materials);
+  buildGrid(track, theme, group, roadIndex, materials);
   const motion = buildMotion(track, theme, group);
   return {
     group, sky,
-    update(time) { motion.update(time); },
+    update(time, reducedMotion = false, skyTime = time) {
+      motion.update(time);
+      if (!reducedMotion) {
+        sky.material.uniforms.time.value = skyTime;
+        materials.timeUniform.value = skyTime;
+      }
+    },
     dispose() { motion.dispose(); disposeObjectTree(group); group.removeFromParent(); },
   };
 }
 
+/** Pair matching static surfaces in their parent's coordinate system. */
+function mergePair(first: THREE.Mesh, second: THREE.Mesh) {
+  const parts = [first, second].map(mesh => {
+    mesh.updateMatrix();
+    return mesh.geometry.applyMatrix4(mesh.matrix);
+  });
+  first.geometry = mergeGeometries(parts)!;
+  first.position.setScalar(0);
+  first.quaternion.identity();
+  first.scale.setScalar(1);
+  second.removeFromParent();
+  parts.forEach(part => part.dispose());
+}
+
 /** Paint belongs on the lip, never suspended over the recessed floor/open air. */
-function buildPitRims(track: Track, theme: CourseTheme, group: THREE.Group, roadIndex: RoadIndex): void {
+function buildPitRims(track: Track, theme: CourseTheme, group: THREE.Group, roadIndex: RoadIndex,
+  materials: CourseMaterials): void {
   const parts: THREE.BufferGeometry[] = [];
   for (const pit of track.def.surfaces.filter(zone => zone.kind === 'pit')) {
     const to = pit.to < pit.from ? pit.to + track.length : pit.to;
@@ -339,8 +377,7 @@ function buildPitRims(track: Track, theme: CourseTheme, group: THREE.Group, road
   if (!parts.length) return;
   const geometry = mergeGeometries(parts)!;
   parts.forEach(part => part.dispose());
-  const paint = material(theme.colors.line);
-  paint.side = THREE.DoubleSide;
+  const paint = materials.get('paint', theme.colors.line, THREE.DoubleSide);
   const mesh = new THREE.Mesh(geometry, paint);
   mesh.name = 'pit-rims';
   mesh.receiveShadow = true;
@@ -348,10 +385,10 @@ function buildPitRims(track: Track, theme: CourseTheme, group: THREE.Group, road
 }
 
 export function buildScenery(track: Track, theme: CourseTheme, scene: THREE.Group,
-  roadIndex = new RoadIndex(track)): void {
+  roadIndex = new RoadIndex(track), materials = new CourseMaterials()): void {
   const existing = new Set(scene.children);
-  theme.buildProps(track, scene, theme.budget);
-  theme.buildLandmarks(track, scene);
+  theme.buildProps(track, scene, theme.budget, materials);
+  theme.buildLandmarks(track, scene, materials);
   if (!track.def.decks?.length) return;
   // Themes keep their original random sequence. Compact only the newly built
   // scenery, keeping instance colors paired with their surviving transforms.
@@ -412,14 +449,19 @@ export function roadHeightAtXZReference(track: Track, x: number, z: number, deck
   return height;
 }
 
-function buildDecks(track: Track, theme: CourseTheme, scene: THREE.Group, roadIndex: RoadIndex): void {
+function buildDecks(track: Track, theme: CourseTheme, scene: THREE.Group, roadIndex: RoadIndex,
+  materials: CourseMaterials): void {
   if (!track.def.decks?.length) return;
   const positions: number[] = [];
   const indices: number[] = [];
+  const uvs: number[] = [];
   const supports: { x: number; z: number; bottom: number; top: number }[] = [];
-  const quad = (a: number[], b: number[], c: number[], d: number[]): void => {
+  const quad = (a: number[], b: number[], c: number[], d: number[], face: 'flat' | 'side' | 'end' = 'flat'): void => {
     const n = positions.length / 3;
-    positions.push(...a, ...b, ...c, ...d);
+    for (const [x, y, z, u, v, depth] of [a, b, c, d]) {
+      positions.push(x, y, z);
+      uvs.push(face === 'side' ? depth : u, face === 'end' ? depth : v);
+    }
     indices.push(n, n + 1, n + 2, n, n + 2, n + 3);
   };
   for (const span of track.def.decks) {
@@ -443,19 +485,19 @@ function buildDecks(track: Track, theme: CourseTheme, scene: THREE.Group, roadIn
       const point = sampleTrack(track, d);
       const half = widthAt(track, d).wallHalfWidth;
       const top = [-half, half].map(offset => [point.x + point.nx * offset,
-        pointHeight(track, point, offset) + 0.06, point.z + point.nz * offset]);
-      return [...top, ...top.map(([x, y, z]) => [x, y - 0.6, z])];
+        pointHeight(track, point, offset) + 0.06, point.z + point.nz * offset, ...roadUV(track.length, d, offset), 0]);
+      return [...top, ...top.map(([x, y, z, u, v]) => [x, y - 0.6, z, u, v, 0.6 / 5])];
     });
     for (let i = 0; i < sections.length - 1; i++) {
       const a = sections[i], b = sections[i + 1];
       quad(a[0], b[0], b[1], a[1]); // Top.
       quad(a[2], a[3], b[3], b[2]); // Underside.
-      quad(a[0], a[2], b[2], b[0]);
-      quad(a[1], b[1], b[3], a[3]);
+      quad(a[0], a[2], b[2], b[0], 'side');
+      quad(a[1], b[1], b[3], a[3], 'side');
     }
     const first = sections[0], last = sections[sections.length - 1];
-    quad(first[0], first[1], first[3], first[2]);
-    quad(last[0], last[2], last[3], last[1]);
+    quad(first[0], first[1], first[3], first[2], 'end');
+    quad(last[0], last[2], last[3], last[1], 'end');
     for (const d of supportDistances) {
       const point = sampleTrack(track, d);
       for (const side of [-1, 1]) {
@@ -472,14 +514,19 @@ function buildDecks(track: Track, theme: CourseTheme, scene: THREE.Group, roadIn
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
-  const deck = new THREE.Mesh(geometry, material(theme.colors.deck ?? theme.colors.road));
+  // Ember Caldera's bridge carries the same paving and station UVs across both joints.
+  const pavement = track.def.themeId === 'volcano'
+    ? materials.get('asphalt', theme.colors.road, THREE.DoubleSide)
+    : materials.get('concrete', theme.colors.deck ?? theme.colors.road);
+  const deck = new THREE.Mesh(geometry, pavement);
   deck.name = 'decks';
   deck.castShadow = true;
   deck.receiveShadow = true;
-  const pillars = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.45, 0.45, 1, 8),
-    material(theme.colors.pillar ?? theme.colors.post), supports.length);
+  const pillars = new THREE.InstancedMesh(pillarGeometry(),
+    materials.get('concrete', theme.colors.pillar ?? theme.colors.post), supports.length);
   const transform = new THREE.Object3D();
   supports.forEach(({ x, z, bottom, top }, i) => {
     transform.position.set(x, (bottom + top) / 2, z);
@@ -493,7 +540,8 @@ function buildDecks(track: Track, theme: CourseTheme, scene: THREE.Group, roadIn
   scene.add(deck, pillars);
 }
 
-function buildBarriers(track: Track, theme: CourseTheme, group: THREE.Group): void {
+function buildBarriers(track: Track, theme: CourseTheme, group: THREE.Group,
+  materials: CourseMaterials): void {
   const batches = new Map<NonNullable<Barrier['scenery']>, Barrier[]>();
   for (const barrier of track.def.barriers ?? []) {
     if (barrier.motion) continue;
@@ -511,7 +559,7 @@ function buildBarriers(track: Track, theme: CourseTheme, group: THREE.Group): vo
       ? new THREE.CylinderGeometry(1, 1, 1, Math.ceil(Math.max(24, segments * 2) / 12) * 12)
       : new THREE.BoxGeometry(2, 1, 1, 1, 1, segments);
     const height = scenery === 'pillar' || scenery === 'building' ? 4 : 1.2;
-    const mesh = new THREE.InstancedMesh(geometry, material(theme.colors.barrier ?? theme.colors.post), barriers.length);
+    const mesh = new THREE.InstancedMesh(geometry, materials.get('concrete', theme.colors.barrier ?? theme.colors.post), barriers.length);
     const positions: THREE.BufferAttribute[] = [];
     const normals: THREE.BufferAttribute[] = [];
     const transform = new THREE.Matrix4();
@@ -561,20 +609,21 @@ function buildBarriers(track: Track, theme: CourseTheme, group: THREE.Group): vo
   }
 }
 
-function buildIslands(track: Track, theme: CourseTheme, group: THREE.Group, roadIndex: RoadIndex): void {
+function buildIslands(track: Track, theme: CourseTheme, group: THREE.Group, roadIndex: RoadIndex,
+  materials: CourseMaterials, labels: CourseLabels, frames: THREE.BufferGeometry[]): void {
   for (const [index, split] of (track.def.splits ?? []).entries()) {
     const point = sampleTrack(track, split.from - 30);
     const wall = widthAt(track, split.from - 30).wallHalfWidth;
     const lanes = [...split.lanes].sort((a, b) => a.offsetMin - b.offsetMin);
     for (const [side, lane] of lanes.entries()) {
       const tag = lane.risk ? 'SHORT' : 'SAFE';
-      const sign = textPlane(split.name ? `${split.name} ${tag}` : tag, 512, 128,
-        theme.colors.signBackground, theme.colors.signText);
+      const sign = labels.face(split.name ? `${split.name} ${tag}` : tag);
       const offset = (side === 0 ? -1 : 1) * (wall + 0.25);
       sign.name = `lane-sign:${index}:${side}`;
       sign.position.set(point.x + point.nx * offset, pointHeight(track, point, offset) + 3, point.z + point.nz * offset);
       sign.rotation.y = Math.atan2(-point.tx, -point.tz);
       sign.scale.set(4.8, 1.2, 1);
+      addFrame(frames, sign, 1.2, 3);
       group.add(sign);
     }
   }
@@ -592,8 +641,7 @@ function buildIslands(track: Track, theme: CourseTheme, group: THREE.Group, road
   });
   const geometry = mergeGeometries(parts)!;
   parts.forEach(part => part.dispose());
-  const ground = material(theme.colors.ground);
-  ground.side = THREE.DoubleSide;
+  const ground = materials.get('ground', theme.colors.ground, THREE.DoubleSide);
   const island = new THREE.Mesh(geometry, ground);
   island.name = 'islands';
   island.receiveShadow = true;
@@ -607,7 +655,9 @@ function buildIslands(track: Track, theme: CourseTheme, group: THREE.Group, road
     shape.computeBoundingBox();
     const size = shape.boundingBox!.getSize(new THREE.Vector3());
     shape.scale(1 / size.x, 1 / size.y, 1 / size.z);
-    const props = new THREE.InstancedMesh(shape, material(theme.colors.barrier ?? theme.colors.post),
+    const glazed = scenery === 'building' && ['skyline', 'neon'].includes(track.def.themeId);
+    const props = new THREE.InstancedMesh(shape, materials.get(glazed ? 'facade' : 'concrete', theme.colors.barrier ?? theme.colors.post,
+      THREE.FrontSide, track.def.themeId === 'garden' && scenery === 'rock'),
       counts.reduce((sum, count) => sum + count, 0));
     const transform = new THREE.Object3D();
     let index = 0;
@@ -665,41 +715,67 @@ export function disposeObjectTree(root: THREE.Object3D): void {
   root.clear();
 }
 
-function buildRoad(track: Track, theme: CourseTheme, scene: THREE.Group, roadIndex: RoadIndex): void {
+function buildRoad(track: Track, theme: CourseTheme, scene: THREE.Group, roadIndex: RoadIndex,
+  materials: CourseMaterials, labels: CourseLabels, frames: THREE.BufferGeometry[]): void {
   const transform = new THREE.Object3D();
   const colors = theme.colors;
+  const terrain = track.def.themeId === 'harbor' ? 'water' : track.def.themeId === 'dunes' ? 'sand' : 'ground';
   const pits = track.def.surfaces.filter(zone => zone.kind === 'pit');
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1800), material(colors.ground));
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -1.45;
-  ground.receiveShadow = true;
-  scene.add(ground);
+  if (theme.terrain !== 'suspended') {
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1800),
+      materials.get(terrain, colors.ground));
+    ground.rotation.x = -Math.PI / 2;
+    terrainUV(ground.geometry, true);
+    ground.position.y = -1.45;
+    ground.receiveShadow = true;
+    scene.add(ground);
+  }
   ribbon(track, roadIndex, scene, d => {
     const { roadHalfWidth } = widthAt(track, d);
     return [-roadHalfWidth, roadHalfWidth];
-  }, colors.road, 0.06, false, pits, track.def.decks).name = 'road';
+  }, materials.get(track.def.themeId === 'velodrome' ? 'wood' : 'asphalt', colors.road, THREE.DoubleSide), 0.06, false, pits, track.def.decks).name = 'road';
   for (const side of [-1, 1]) {
-    ribbon(track, roadIndex, scene, d => {
+    const shoulder = ribbon(track, roadIndex, scene, d => {
       const w = widthAt(track, d);
       return [side * w.roadHalfWidth, side * w.wallHalfWidth];
-    }, colors.shoulder, 0.01, false, pits, track.def.decks).name = `shoulder:${side}`;
-    ribbon(track, roadIndex, scene, d => {
+    }, materials.get('shoulder', colors.shoulder, THREE.DoubleSide), 0.01, false, pits, track.def.decks);
+    shoulder.name = `shoulder:${side}`;
+    // Bake distance from the curb into the existing cut ribbon, including
+    // clipped pit vertices. The apron inherits its holes and exact banking.
+    const uv = shoulder.geometry.getAttribute('uv');
+    const verge = new Float32Array(uv.count);
+    for (let i = 0; i < uv.count; i++) {
+      const station = uv.getY(i) * track.length / Math.max(1, Math.round(track.length / 5));
+      verge[i] = Math.abs(uv.getX(i) - 0.5)*5 - widthAt(track, station).roadHalfWidth;
+    }
+    shoulder.geometry.setAttribute('verge', new THREE.BufferAttribute(verge, 1));
+    if (!theme.terrain) ribbon(track, roadIndex, scene, d => {
       const { wallHalfWidth } = widthAt(track, d);
       return [side * wallHalfWidth, side * (wallHalfWidth + 22)];
-    }, colors.ground, 0, true, [], track.def.decks).name = `ground:${side}`;
+    }, materials.get(terrain, colors.ground, THREE.DoubleSide), 0, true, [], track.def.decks).name = `ground:${side}`;
     ribbon(track, roadIndex, scene, d => {
       const { roadHalfWidth } = widthAt(track, d);
       return [side * (roadHalfWidth - 0.16), side * (roadHalfWidth + 0.06)];
-    }, colors.line, 0.075, false, pits).name = `line:${side}`;
+    }, materials.get('paint', colors.line, THREE.DoubleSide), 0.075, false, pits).name = `line:${side}`;
   }
-  buildDecks(track, theme, scene, roadIndex);
+  // Serpentine's continuous paired ribbons share finishes and culling bounds.
+  if (track.def.themeId === 'serpentine') {
+    for (const kind of ['ground', 'shoulder', 'line']) {
+      const left = scene.getObjectByName(kind + ':-1');
+      const right = scene.getObjectByName(kind + ':1');
+      if (left instanceof THREE.Mesh && right instanceof THREE.Mesh) mergePair(left, right);
+    }
+  }
+  buildDecks(track, theme, scene, roadIndex, materials);
   const distances = sectionDistances(track, Math.floor(track.length / 3), 0, track.length,
     pits.flatMap(pit => [pit.from, pit.to]));
   const count = distances.length - 1;
-  const curb = new THREE.InstancedMesh(new THREE.BoxGeometry(0.65, 0.16, 1), material(0xffffff), count * 2);
-  const rails = new THREE.InstancedMesh(new THREE.BoxGeometry(0.22, 0.54, 1), material(colors.rail), count * 2);
-  const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.22, 1.05, 0.22), material(colors.post), count * 2);
-  const dashes = new THREE.InstancedMesh(new THREE.BoxGeometry(0.13, 0.025, 1.8), material(colors.dash), Math.floor(count / 3));
+  const curb = new THREE.InstancedMesh(curbGeometry(), materials.get('paint', 0xffffff), count * 2);
+  const rails = new THREE.InstancedMesh(railGeometry(), materials.get('metal', colors.rail, THREE.DoubleSide), count * 2);
+  const posts = new THREE.InstancedMesh(postGeometry(), materials.get('paint', colors.post), count * 2);
+  const dashes = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.13, 1.8).rotateX(-Math.PI / 2), materials.get('paint', colors.dash), Math.floor(count / 3));
+  const markerPoses: THREE.Matrix4[] = [];
+  let lastMarker = -Infinity;
   let curbCount = 0, railCount = 0, postCount = 0, dashCount = 0;
   // Include the whole wall/curb footprint, rather than just its centre. The
   // stations above split ribbons at the lips; the small margin covers curvature.
@@ -732,6 +808,9 @@ function buildRoad(track: Track, theme: CourseTheme, scene: THREE.Group, roadInd
     const { roadHalfWidth, wallHalfWidth } = widthAt(track, p.distance);
     const startWidth = widthAt(track, from);
     const endWidth = widthAt(track, to);
+    const a = sampleTrack(track, from), b = sampleTrack(track, to);
+    const taper = Math.max(Math.abs(startWidth.wallHalfWidth - widthAt(track, from - 0.1).wallHalfWidth),
+      Math.abs(endWidth.wallHalfWidth - widthAt(track, to + 0.1).wallHalfWidth)) / 0.1;
     for (let s = 0; s < 2; s++) {
       const side = s * 2 - 1;
       place(track, transform, p, side * (roadHalfWidth + 0.32), 0.12);
@@ -744,9 +823,21 @@ function buildRoad(track: Track, theme: CourseTheme, scene: THREE.Group, roadInd
         curb.setColorAt(curbCount++, new THREE.Color(i % 2 ? colors.curb[1] : colors.curb[0]));
       }
       place(track, transform, p, side * wallHalfWidth, 0.83);
-      const wallSlope = side * (endWidth.wallHalfWidth - startWidth.wallHalfWidth) / length;
-      transform.rotation.y += Math.atan(wallSlope);
-      transform.scale.z = (length + (track.def.widthKeys?.length ? 0 : 0.18)) * Math.hypot(1, wallSlope);
+      // The outside wall travels farther than the centreline. Span the actual
+      // chord in 3D, with a short lap at each joint (limited at width keys).
+      const left = side * startWidth.wallHalfWidth, right = side * endWidth.wallHalfWidth;
+      const dx = b.x + b.nx * right - a.x - a.nx * left;
+      const dz = b.z + b.nz * right - a.z - a.nz * left;
+      const dy = pointHeight(track,b,right) - pointHeight(track,a,left);
+      const chord = Math.hypot(dx,dy,dz);
+      const overlap = Math.min(0.16, 0.016 / Math.max(0.001, taper, Math.abs(right-left) / length));
+      transform.rotation.y = Math.atan2(dx,dz);
+      transform.rotation.x = -Math.atan2(dy,Math.hypot(dx,dz));
+      // Preserve the sampled centre at tapers and banks. On tight curves the
+      // two ends can be asymmetric about that centre, so cover the longer half.
+      const start = Math.hypot(a.x + a.nx * left - transform.position.x, a.z + a.nz * left - transform.position.z);
+      const end = Math.hypot(b.x + b.nx * right - transform.position.x, b.z + b.nz * right - transform.position.z);
+      transform.scale.z = Math.max(chord, Math.hypot(2 * Math.max(start, end), dy)) + overlap;
       transform.updateMatrix();
       if (!touchesPit(from - 0.2, to + 0.2, side * wallHalfWidth, 0.14) && !crossesPitLip(rails, p.distance)) {
         rails.setMatrixAt(railCount++, transform.matrix);
@@ -754,6 +845,17 @@ function buildRoad(track: Track, theme: CourseTheme, scene: THREE.Group, roadInd
       place(track, transform, p, side * wallHalfWidth, 0.51);
       if (!touchesPit(p.distance - 0.2, p.distance + 0.2, side * wallHalfWidth, 0.14) && !crossesPitLip(posts, p.distance)) {
         posts.setMatrixAt(postCount++, transform.matrix);
+        // Mount directly on the outer posts. Sample ahead so the first pair
+        // signals entry before the corner fills the camera.
+        if (p.distance - lastMarker >= 8) {
+          const a = sampleTrack(track, p.distance - 5), b = sampleTrack(track, p.distance + 23);
+          const bend = trackTurn(a.tx, a.tz, b.tx, b.tz);
+          if (side * bend < -0.21) {
+            const { x, y, z } = transform.position;
+            markerPoses.push(new THREE.Matrix4().makeTranslation(x, y - 0.51, z));
+            lastMarker = p.distance;
+          }
+        }
       }
     }
     if (i % 3 === 0 && i / 3 < dashes.count) {
@@ -769,7 +871,11 @@ function buildRoad(track: Track, theme: CourseTheme, scene: THREE.Group, roadInd
   rails.name = 'rails';
   posts.name = 'posts';
   rails.castShadow = false;
-  scene.add(curb, rails, posts, dashes);
+  const markers = new THREE.InstancedMesh(apexMarker(colors.motionBarrier ?? 0xe33e29),
+    materials.get('paint', 0xffffff, THREE.FrontSide, true), markerPoses.length);
+  markerPoses.forEach((pose, i) => markers.setMatrixAt(i, pose));
+  markers.name = 'corner:markers';
+  scene.add(curb, rails, posts, dashes, markers);
   // Procedural checkered start line and gantry.
   const start = sampleTrack(track, 0);
   const { roadHalfWidth: startHalfWidth } = widthAt(track, 0);
@@ -778,33 +884,28 @@ function buildRoad(track: Track, theme: CourseTheme, scene: THREE.Group, roadInd
   arch.rotation.order = 'YXZ';
   arch.rotation.y = Math.atan2(start.tx, start.tz);
   // Keep local XZ widths unchanged while shearing the gantry and checker heights.
-  const gateMaterial = material(colors.gate);
-  for (const x of [-startHalfWidth - 1.1, startHalfWidth + 1.1]) {
-    const post = box(0.65, 7.5, 0.65, gateMaterial);
-    post.position.set(x, 3.75 + (pointHeight(track, start, x) - start.y), 0);
-    post.castShadow = true;
-    arch.add(post);
-  }
-  const top = box(startHalfWidth * 2 + 3, 1.6, 0.65, gateMaterial);
-  top.position.y = 7;
-  top.rotation.z = rollAt(track, 0);
-  arch.add(top);
-  const banner = textPlane('POCKET CIRCUIT', 768, 80, colors.bannerBackground, colors.bannerText);
-  banner.scale.set(startHalfWidth * 1.5, 1.12, 1);
-  banner.position.set(0, 7.02, -0.34);
+  const slope = pointHeight(track, start, 1) - start.y;
+  arch.add(...gantry(startHalfWidth, slope, colors.gate, materials));
+  const banner = labels.face('POCKET CIRCUIT');
+  banner.geometry.scale(startHalfWidth * 1.5, 1.12, 1);
+  banner.geometry.applyMatrix4(new THREE.Matrix4().makeShear(-slope, 0, 0, 0, 0, 0));
+  banner.position.set(0, 7, -0.425);
   banner.rotation.y = Math.PI;
-  banner.rotation.z = rollAt(track, 0);
-  arch.add(banner);
-  const rear = banner.clone();
-  rear.position.z = 0.34;
-  rear.rotation.y = 0;
-  arch.add(rear);
-  const line = new THREE.InstancedMesh(new THREE.BoxGeometry(startHalfWidth / 8, 0.03, 0.75), material(0xffffff), 48);
+  const rear = labels.face('POCKET CIRCUIT');
+  rear.geometry.scale(startHalfWidth * 1.5, 1.12, 1);
+  rear.geometry.applyMatrix4(new THREE.Matrix4().makeShear(slope, 0, 0, 0, 0, 0));
+  rear.position.set(0, 7, 0.425);
+  arch.add(banner, rear);
+  if (track.def.themeId === 'serpentine') mergePair(banner, rear);
+  const line = new THREE.InstancedMesh(new THREE.PlaneGeometry(startHalfWidth / 8, 0.75).rotateX(-Math.PI / 2),
+    materials.get('paint', 0xffffff), 48);
+  transform.scale.set(1, 1, 1);
   for (let x = 0; x < 16; x++) {
     for (let z = 0; z < 3; z++) {
       const offset = (x - 7.5) * startHalfWidth / 8;
       transform.position.set(offset, 0.09 + (pointHeight(track, start, offset) - start.y), (z - 1) * 0.75);
       transform.rotation.set(0, 0, rollAt(track, 0));
+      transform.scale.x = 1 / Math.cos(rollAt(track, 0));
       transform.updateMatrix();
       line.setMatrixAt(x * 3 + z, transform.matrix);
       line.setColorAt(x * 3 + z, new THREE.Color((x + z) % 2 ? colors.checker[1] : colors.checker[0]));
@@ -812,15 +913,26 @@ function buildRoad(track: Track, theme: CourseTheme, scene: THREE.Group, roadInd
   }
   arch.add(line);
   scene.add(arch);
-  // Direction chevrons face approaching drivers at several bends.
-  for (const fraction of theme.signFractions) {
-    const p = sampleTrack(track, track.length * fraction);
-    const sign = textPlane('› › ›', 256, 96, colors.signBackground, colors.signText);
-    const offset = widthAt(track, p.distance).wallHalfWidth + 0.25;
-    sign.position.set(p.x + p.nx * offset, pointHeight(track, p, offset) + 2.5, p.z + p.nz * offset);
-    sign.scale.set(4.8, 1.8, 1);
-    sign.rotation.y = Math.atan2(-p.nx, -p.nz);
-    scene.add(sign);
+  // Positive lateral is screen-left when looking along the forward tangent.
+  for (const direction of [-1, 1]) {
+    const points = theme.signFractions.map(f => sampleTrack(track, track.length * f)).filter(p => {
+      const ahead = sampleTrack(track, p.distance + 32);
+      return (trackTurn(p.tx, p.tz, ahead.tx, ahead.tz) < 0 ? -1 : 1) === direction;
+    });
+    if (!points.length) continue;
+    const face = labels.face(direction > 0 ? '‹ ‹ ‹' : '› › ›');
+    const signs = new THREE.InstancedMesh(face.geometry, face.material, points.length);
+    signs.name = 'chevrons:' + direction;
+    points.forEach((p, i) => {
+      const offset = -direction * (widthAt(track, p.distance).wallHalfWidth + 0.35);
+      face.position.set(p.x + p.nx * offset, pointHeight(track, p, offset) + 2.5, p.z + p.nz * offset);
+      face.rotation.y = Math.atan2(-p.tx + direction * p.nx * 0.45, -p.tz + direction * p.nz * 0.45);
+      face.scale.set(4.8, 1.8, 1);
+      face.updateMatrix();
+      signs.setMatrixAt(i, face.matrix);
+      addFrame(frames, face, 1.8, 2.5);
+    });
+    scene.add(signs);
   }
 }
 
@@ -833,19 +945,60 @@ export function place(track: Track, object: THREE.Object3D, point: TrackSample, 
   object.updateMatrix();
 }
 
-function textPlane(text: string, width: number, height: number, bg: string, fg: string): THREE.Mesh {
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d')!;
-  context.fillStyle = bg;
-  context.fillRect(0, 0, width, height);
-  context.fillStyle = fg;
-  context.textAlign = 'center';
-  context.textBaseline = 'middle';
-  context.font = `900 ${height * 0.7}px system-ui, sans-serif`;
-  context.fillText(text, width / 2, height * 0.5, width * 0.94);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide }));
+function addFrame(frames: THREE.BufferGeometry[], face: THREE.Mesh, height: number, lift: number) {
+  const matrix = new THREE.Matrix4().makeRotationFromEuler(face.rotation).setPosition(face.position);
+  for (const part of signFrame(height, lift)) frames.push(part.applyMatrix4(matrix));
+}
+
+function buildGrid(
+  track: Track,
+  theme: CourseTheme,
+  group: THREE.Group,
+  road: RoadIndex,
+  materials: CourseMaterials
+) {
+  // No foundations in midair, inside the cavern or through the stadium bowl.
+  if (theme.terrain === 'plaza' || ['cavern', 'velodrome'].includes(track.def.themeId)) return;
+  const { gate, line, curb } = theme.colors;
+  const suspended = theme.terrain === 'suspended';
+  if (!suspended) for (const side of [1, -1]) {
+    const stand = side === 1;
+    for (const station of [14, 24, -13]) {
+      const pose = besideGrid(track, road, station, side, 7.2, stand ? 20 : 15, 2.5);
+      if (!pose) continue;
+      // Extend the plinth down to the field on steeply elevated starts.
+      const foundation = Math.max(2, pose.elements[13] + 1.6);
+      const paint = materials.get('paint', 0xffffff, THREE.FrontSide, true);
+      const mesh = new THREE.Mesh((stand ? grandstand : pitControl)(gate, line, foundation), paint);
+      mesh.name = stand ? 'grid:grandstand' : 'grid:control';
+      mesh.applyMatrix4(pose);
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      break;
+    }
+  }
+  const flags: THREE.BufferGeometry[] = [];
+  const mount = new THREE.Object3D();
+  for (const side of [-1, 1])
+    for (const [i, station] of [-21, -12, -4, 5, 14, 23, 32].entries()) {
+      if (suspended) {
+        // Clamp the socket to the rail at 0.83 m, with the fabric flying outboard.
+        place(track, mount, sampleTrack(track, station), side * widthAt(track, station).wallHalfWidth, 0.83);
+        flags.push(pennant(i % 2 ? gate : curb[1], line)
+          .rotateY(side > 0 ? -0.48 : Math.PI + 0.48).applyMatrix4(mount.matrix));
+        continue;
+      }
+      const pose = besideGrid(track, road, station, side, 1, 4.4, 1.35);
+      if (pose)
+        flags.push(
+          pennant(station % 2 ? gate : curb[0], line)
+            .rotateY(-1.45)
+            .applyMatrix4(pose)
+        );
+    }
+  if (flags.length) {
+    const poles = paintedBatch(flags, materials);
+    poles.name = 'grid:pennants';
+    group.add(poles);
+  }
 }

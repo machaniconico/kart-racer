@@ -1,14 +1,19 @@
+import * as kit from '../sceneryGeometry';
+import { anchors } from '../sceneryPlacement';
 import * as THREE from 'three';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { projectToTrack, sampleTrack } from '../../../sim';
 import type { Track } from '../../../sim';
 import { widthAt } from '../../../sim/corridor';
 import type { SceneryBudget } from '../CourseTheme';
 import type { CourseTheme } from '../buildCourse';
-import { material, place, terrainHeight } from '../buildCourse';
+import { place, terrainHeight } from '../buildCourse';
+import { CourseMaterials } from '../courseMaterials';
 
 export const meadow: CourseTheme = {
+  sky: { preset: 'day' },
   colors: {
-    sky: 0xa3dce6, skyTop: 0x51b8ed, skyBottom: 0xdff4ee,
+    sky: 0xa3dce6, skyTop: 0x299dec, skyBottom: 0x9cdefd,
     ground: 0x82c767, road: 0x596d73, shoulder: 0x98cf64, line: 0xf8f6d8,
     curb: [0xeb695f, 0xfff1d1], rail: 0xe9eee0, post: 0x547e6d, dash: 0xaab8b4,
     gate: 0x175c50, bannerBackground: '#175c50', bannerText: '#ffffff',
@@ -24,16 +29,18 @@ export const meadow: CourseTheme = {
   },
   // Approach signs sit between the 24 gates, ahead of the main bends.
   signFractions: [2.25 / 24, 5.25 / 24, 9.25 / 24, 13.25 / 24, 15.25 / 24, 18.25 / 24, 22.25 / 24],
-  // M5-00's 2149.6 m dry run rendered 78,406 triangles against a 158,975 cap.
-  // Moderate prop growth leaves room for the new width/bank ribbons; M5-05 measures the GPU total.
   budget: { trees: 240, rocks: 72, flowers: 192 },
   atmosphere: { kind: 'pollen', color: 0xfff8c4, secondaryColor: 0xe8ffd1, count: 110, size: 0.42, fallSpeed: 0.5, driftSpeed: 1.4, opacity: 0.65 },
   buildProps,
-  // MEADOW has no course-specific landmarks.
-  buildLandmarks() {},
+  buildLandmarks(track, scene) {
+    anchors(track, scene, 'meadow:field-arch', kit.arch(), [86, track.length * 0.54], 1, 4, 1.45);
+    const runs = [32, 173, track.length * 0.48, track.length * 0.81];
+    anchors(track, scene, 'meadow:fences', kit.fence(),
+      runs.flatMap(d => [d, d+8, d+16, d+24]), -1, 2.2, 1, kit.finish(), Math.PI/2);
+  },
 };
 
-function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): void {
+function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget, materials = new CourseMaterials()): void {
   const transform = new THREE.Object3D();
   transform.rotation.order = 'YXZ';
   const minX = Math.min(...track.samples.map(point => point.x)) - 65;
@@ -46,17 +53,17 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
   let seed = 127;
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
   const trees = budget.trees;
-  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.27, 0.4, 2, 5), material(0x927050), trees);
-  const crowns = new THREE.InstancedMesh(new THREE.ConeGeometry(2.4, 5.7, 6), material(0x34a67b), trees);
-  const rocks = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1.6, 0), material(0xa3b7a6), budget.rocks);
-  const flowers = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.22, 0), material(0xffe97e), budget.flowers);
+  const trunks = new THREE.InstancedMesh(kit.trunk().translate(0,-1,0), kit.finish(0x927050), trees);
+  const crowns = new THREE.InstancedMesh(kit.crown(), kit.finish(), trees);
+  const rocks = new THREE.InstancedMesh(kit.boulder().scale(1.5,1.5,1.5), kit.finish(0xa3b7a6), budget.rocks);
+  const flowers = new THREE.InstancedMesh(kit.fan(true), kit.finish(), budget.flowers);
   for (let i = 0; i < trees; i++) {
     let x = 0, z = 0, projection = projectToTrack(track, 0, 0);
     for (let tries = 0; tries < 100; tries++) {
       x = minX + random() * (maxX - minX);
       z = minZ + random() * (maxZ - minZ);
       projection = projectToTrack(track, x, z);
-      if (Math.abs(projection.offset) > widthAt(track, projection.distance).wallHalfWidth + 6) break;
+      if (Math.abs(projection.offset) > widthAt(track, projection.distance).wallHalfWidth + 9) break;
     }
     const y = terrainHeight(track, projection);
     const scale = 0.75 + random() * 0.7;
@@ -68,7 +75,7 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
     transform.position.y = y + 4.5 * scale;
     transform.updateMatrix();
     crowns.setMatrixAt(i, transform.matrix);
-    crowns.setColorAt(i, new THREE.Color().setHSL(0.37 + random() * 0.07, 0.45, 0.37 + random() * 0.12));
+    crowns.setColorAt(i, new THREE.Color().setHSL(0.24 + random() * 0.14, 0.58, 0.37 + random() * 0.12));
     if (i < rocks.count) {
       transform.position.set(x + 3.5, y + 0.25, z + 2);
       transform.scale.set(scale * 1.5, scale * 0.8, scale);
@@ -79,7 +86,7 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
   for (let i = 0; i < flowers.count; i++) {
     const p = sampleTrack(track, random() * track.length);
     const offset = (widthAt(track, p.distance).roadHalfWidth + 1.2 + random() * 1.2) * (i % 2 ? -1 : 1);
-    place(track, transform, p, offset, 0.28);
+    place(track, transform, p, offset, 0);
     flowers.setMatrixAt(i, transform.matrix);
   }
   trunks.name = 'trunks';
@@ -87,13 +94,14 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
   rocks.name = 'rocks';
   flowers.name = 'flowers';
   crowns.castShadow = true;
-  trunks.castShadow = true;
+  trunks.receiveShadow = true;
   scene.add(trunks, crowns, rocks, flowers);
-  const peaks = new THREE.InstancedMesh(new THREE.ConeGeometry(45, 65, 5), material(0x75b99d), 16);
+  const mountain = toCreasedNormals(kit.mountain().scale(45, 65, 45));
+  const peaks = new THREE.InstancedMesh(mountain, materials.get('rock', 0x75b99d, THREE.FrontSide, true), 16);
   for (let i = 0; i < peaks.count; i++) {
     const angle = i / peaks.count * Math.PI * 2;
     transform.position.set(centerX + Math.cos(angle) * ((maxX - minX) / 2 + 110),
-      13 + random() * 12, centerZ + Math.sin(angle) * ((maxZ - minZ) / 2 + 110));
+      10 + random() * 10, centerZ + Math.sin(angle) * ((maxZ - minZ) / 2 + 110));
     transform.rotation.set(0, random() * 3, 0);
     transform.scale.set(1 + random(), 0.7 + random() * 0.8, 1 + random());
     transform.updateMatrix();
@@ -102,16 +110,4 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
   }
   peaks.name = 'peaks';
   scene.add(peaks);
-  const clouds = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xf7fff0 }), 36);
-  for (let i = 0; i < clouds.count; i++) {
-    const angle = i / clouds.count * Math.PI * 2;
-    transform.position.set(centerX + Math.cos(angle) * (maxX - minX) / 2,
-      48 + random() * 24, centerZ + Math.sin(angle) * (maxZ - minZ) / 2);
-    transform.scale.set(8 + random() * 13, 3 + random() * 4, 5 + random() * 6);
-    transform.rotation.set(0, 0, 0);
-    transform.updateMatrix();
-    clouds.setMatrixAt(i, transform.matrix);
-  }
-  clouds.name = 'clouds';
-  scene.add(clouds);
 }

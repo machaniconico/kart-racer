@@ -1,9 +1,11 @@
+import * as kit from '../sceneryGeometry';
 import * as THREE from 'three';
 import { projectToTrack, sampleTrack } from '../../../sim/track';
 import type { Track } from '../../../sim/types';
-import { material, type CourseTheme } from '../buildCourse';
+import type { CourseTheme } from '../buildCourse';
 
 export const spire: CourseTheme = {
+  terrain: 'plaza',
   colors: {
     sky: 0xc4eced, skyTop: 0x78cbd4, skyBottom: 0xf0f8f3,
     ground: 0x7aa8a0, road: 0x455b60, deck: 0xd8e8e5, pillar: 0xf1f7ee,
@@ -14,8 +16,10 @@ export const spire: CourseTheme = {
     surfaces: { ice: 0xc5f6f3, boost: 0x23c9be, jump: 0xffd25c },
     dust: 0xe8f2fa,
   },
+  sky: { preset: 'day' },
   fog: { color: 0xc4ded9, near: 320, far: 1100 },
   lighting: {
+    exposure: 1.05, environmentIntensity: 0.44,
     hemisphere: { sky: 0xf4fffc, ground: 0x698f88, intensity: 2.0 },
     sun: { color: 0xfff2d2, intensity: 2.2, position: [70, 100, 40], offset: [55, 85, 35] },
   },
@@ -28,13 +32,9 @@ export const spire: CourseTheme = {
 
 function buildProps(track: Track, scene: THREE.Group, budget: CourseTheme['budget']): void {
   const transform = new THREE.Object3D();
-  const geometry = new THREE.BoxGeometry(1, 1, 1);
-  const columns = new THREE.InstancedMesh(geometry, material(0xd8e8e5), budget.trees);
-  const bases = new THREE.InstancedMesh(geometry, material(0x547d78), budget.rocks);
-  // Unlit beacons share meadow's instanced MeshBasicMaterial program (M8 reuse): spire precedes the
-  // meadow return in the course order, so a lobby switch back to meadow compiles nothing new.
-  // 0x1cad9c is the mid shade of the former lit Lambert 0x23c9be faces under the spire sun.
-  const lights = new THREE.InstancedMesh(geometry, new THREE.MeshBasicMaterial({ color: 0x1cad9c }), budget.flowers);
+  const columns = new THREE.InstancedMesh(kit.ashlar(), kit.finish(0xd8e8e5), budget.trees);
+  const bases = new THREE.InstancedMesh(kit.foundation(), kit.finish(), budget.rocks);
+  const lights = new THREE.InstancedMesh(kit.marker(), kit.finish(0x39ddc6, 0.27, 0.52), budget.flowers);
   columns.name = 'spire:columns'; bases.name = 'spire:foundations'; lights.name = 'spire:beacons';
   for (const mesh of [columns, bases, lights]) {
     const count = mesh.count;
@@ -46,9 +46,10 @@ function buildProps(track: Track, scene: THREE.Group, budget: CourseTheme['budge
       // Projection without a height hint also clears the other crossing levels.
       if (Math.abs(projectToTrack(track, x, z).offset) < track.def.wallHalfWidth + 12) continue;
       const height = mesh === columns ? 18 + i % 5 * 8 : mesh === bases ? 3 : 8;
-      const width = mesh === columns ? 4 : mesh === bases ? 12 : 1;
       transform.position.set(x, -1.35 + height / 2, z);
-      transform.scale.set(width, height, width);
+      if (mesh === bases) transform.scale.setScalar(1);
+      else if (mesh === lights) transform.scale.set(2, height / 1.8, 2);
+      else transform.scale.set(4, height, 4);
       transform.updateMatrix();
       mesh.setMatrixAt(placed++, transform.matrix);
     }
@@ -58,34 +59,13 @@ function buildProps(track: Track, scene: THREE.Group, budget: CourseTheme['budge
 }
 
 function buildLandmarks(_track: Track, scene: THREE.Group): void {
-  // The tower is built above a flat plaza, with open air beneath its terraces.
-  for (const name of ['ground:-1', 'ground:1']) {
-    const ground = scene.getObjectByName(name) as THREE.Mesh | undefined;
-    if (!ground) continue;
-    ground.removeFromParent();
-    ground.geometry.dispose();
-    for (const mat of Array.isArray(ground.material) ? ground.material : [ground.material]) mat.dispose();
-  }
   const tower = new THREE.Group();
   tower.name = 'spire:switchback-tower';
-  const frame = material(0xf1f7ee), accent = material(0x168f91);
-  const addBeam = (x: number, y: number, z: number, w: number, h: number, d: number,
-    mat: THREE.Material): void => {
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    beam.position.set(x, y, z);
-    tower.add(beam);
-  };
-  for (const x of [-90, 90]) for (const z of [40, 120]) addBeam(x, 39, z, 4, 80, 4, frame);
-  for (const height of [19, 37, 55]) {
-    // Frames sit between the switchbacks, well above the low return spine.
-    for (const z of [40, 120]) addBeam(0, height - 2, z, 184, 3, 4, frame);
-    // The +90 m middle cross-beam spans the terrace-1 climb (road ≈ 26 m there): at 35 m the chase
-    // camera (kart + 5.1 m, ≈ 33.7 m) passed through it, so it sits 14 m over that road instead.
-    for (const x of [-90, 90]) addBeam(x, x > 0 && height === 37 ? 41 : height - 2, 80, 6, 2, 84, accent);
-  }
-  addBeam(0, 80, 80, 184, 3, 84, frame);
-  const beacon = new THREE.Mesh(new THREE.ConeGeometry(13, 24, 4), accent);
-  beacon.position.set(0, 94, 80);
+  const steel = kit.finish(0xffffff, 0.36, 0.48);
+  for (const section of kit.switchback()) tower.add(new THREE.Mesh(section, steel));
+  const beacon = new THREE.Mesh(kit.beacon(), new THREE.MeshStandardMaterial({
+    color: 0xc4fff5, emissive: 0x1deeca, emissiveIntensity: 1.8, metalness: 0.35, roughness: 0.24 }));
+  beacon.name = 'spire:crown';
   tower.add(beacon);
   scene.add(tower);
 }

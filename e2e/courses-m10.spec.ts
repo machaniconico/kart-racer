@@ -23,20 +23,19 @@ function goldenPresent(testInfo: TestInfo, name: string): boolean {
   return false;
 }
 
-// M10-10, Chromium headless on darwin-arm64, 1280x720, DPR 1, seed 127, all 10 grid frames
-// (renderer.info.render including shadows). Same values as RENDER_BASELINE in buildCourse.test.ts.
-// M12-06: item box ring + icosahedron core add 1 draw and 252 triangles per box (24 boxes): +1 / +6_048.
+// Full grid and main pass (Three CPU counters with stub GL, seed 127, 1280x720).
+// Default info excludes shadows. Measure the full pass separately for the hard caps.
 const courses = [
-  { id: 'dunes', name: 'SIROCCO DUNES', drawCalls: 127, triangles: 98_058 }, // M12-22: sand zones re-cut (dirt ≤28%), +44 surface-strip triangles
-  { id: 'garden', name: 'BLOSSOM GARDEN', drawCalls: 124, triangles: 111_166 },
-  { id: 'speedway', name: 'THUNDER OVAL', drawCalls: 126, triangles: 79_356 },
-  { id: 'bayou', name: 'MOONLIT BAYOU', drawCalls: 128, triangles: 85_387 },
-  { id: 'cavern', name: 'CRYSTAL HOLLOW', drawCalls: 131, triangles: 94_873 },
-  { id: 'temple', name: 'SUNKEN TEMPLE', drawCalls: 143, triangles: 104_866 },
-  { id: 'serpentine', name: 'SERPENT PASS', drawCalls: 124, triangles: 116_114 },
-  { id: 'lunar', name: 'LUNAR BASIN', drawCalls: 141, triangles: 85_878 },
+  { id: 'dunes', name: 'SIROCCO DUNES', drawCalls: 153, triangles: 109_165, main: { drawCalls: 140, triangles: 93_707 } },
+  { id: 'garden', name: 'BLOSSOM GARDEN', drawCalls: 152, triangles: 128_872, main: { drawCalls: 139, triangles: 110_580 } },
+  { id: 'speedway', name: 'THUNDER OVAL', drawCalls: 154, triangles: 101_304, main: { drawCalls: 141, triangles: 86_172 } },
+  { id: 'bayou', name: 'MOONLIT BAYOU', drawCalls: 154, triangles: 98_689, main: { drawCalls: 142, triangles: 83_593 } },
+  { id: 'cavern', name: 'CRYSTAL HOLLOW', drawCalls: 149, triangles: 101_891, main: { drawCalls: 139, triangles: 87_747 } },
+  { id: 'temple', name: 'SUNKEN TEMPLE', drawCalls: 163, triangles: 127_028, main: { drawCalls: 151, triangles: 112_664 } },
+  { id: 'serpentine', name: 'SERPENT PASS', drawCalls: 153, triangles: 131_958, main: { drawCalls: 140, triangles: 117_046 } },
+  { id: 'lunar', name: 'LUNAR BASIN', drawCalls: 159, triangles: 107_075, main: { drawCalls: 148, triangles: 92_823 } },
 ] as const satisfies readonly {
-  id: string; name: string; drawCalls: number; triangles: number;
+  id: string; name: string; drawCalls: number; triangles: number; main: { drawCalls: number; triangles: number };
 }[];
 
 // Triangle cap by course length: 60 triangles per metre (ribbon, walls, decks) + 30k for scenery.
@@ -44,7 +43,7 @@ function trianglesCap(length: number): number {
   return 60 * length + 30_000;
 }
 
-for (const { id, name, drawCalls: baselineDrawCalls, triangles: baselineTriangles } of courses) {
+for (const { id, name, drawCalls: baselineDrawCalls, triangles: baselineTriangles, main } of courses) {
   const layout = getTrack(id).def.layoutVersion ?? 1;
   test(`C-010: ${name} selection, three laps, isolated best and draw budget`, async ({ page }, testInfo) => {
     await page.goto('./');
@@ -115,6 +114,7 @@ for (const { id, name, drawCalls: baselineDrawCalls, triangles: baselineTriangle
           const { calls: drawCalls, triangles } = renderer.renderer.info.render;
           samples.push({ drawCalls, triangles });
         }
+        const full = renderer.measureFullFrame(() => renderer.update(state, snapshot, 1, 0, 'race'));
         const png = renderer.renderer.domElement.toDataURL('image/png').split(',')[1];
         await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
         const started = performance.now();
@@ -123,7 +123,7 @@ for (const { id, name, drawCalls: baselineDrawCalls, triangles: baselineTriangle
           renderer.update(state, snapshot, 1, 0, 'race');
           renderer.renderer.getContext().finish();
         }
-        views.push({ ...view, budget: view.name === 'start-grid' || view.name === approachName,
+        views.push({ ...view, full, budget: view.name === 'start-grid' || view.name === approachName,
           samples, fps: 30_000 / (performance.now() - started), minimap, png });
       }
       let meshes = 0;
@@ -145,17 +145,24 @@ for (const { id, name, drawCalls: baselineDrawCalls, triangles: baselineTriangle
           expect(Buffer.from(view.minimap, 'base64')).toMatchSnapshot(`${id}-minimap.png`, GOLDEN_THRESHOLD);
         }
       }
+      expect(view.full.drawCalls).toBeGreaterThanOrEqual(view.samples[0]!.drawCalls);
+      expect(view.full.triangles).toBeGreaterThanOrEqual(view.samples[0]!.triangles);
+      expect(view.full.drawCalls).toBeLessThanOrEqual(200);
+      expect(view.full.triangles).toBeLessThanOrEqual(trianglesCap(track.length));
+      if (view.name === 'start-grid') {
+        expect(view.full).toEqual({ drawCalls: baselineDrawCalls, triangles: baselineTriangles });
+      }
       for (const { drawCalls, triangles } of view.samples) {
         if (view.name === 'start-grid') {
           // three's info.render is a CPU-side counter, independent of the GPU, so it matches across platforms.
-          expect({ drawCalls, triangles }).toEqual({ drawCalls: baselineDrawCalls, triangles: baselineTriangles });
+          expect({ drawCalls, triangles }).toEqual(main);
         }
         expect(drawCalls).toBeGreaterThan(0);
         expect(drawCalls).toBeLessThanOrEqual(200);
         expect(triangles).toBeGreaterThan(0);
         expect(triangles).toBeLessThanOrEqual(trianglesCap(track.length));
-        if (view.budget) expect(drawCalls).toBeLessThanOrEqual(baselineDrawCalls + 20);
-        if (view.budget) expect(triangles).toBeLessThanOrEqual(baselineTriangles + 15_000);
+        if (view.budget) expect(drawCalls).toBeLessThanOrEqual(main.drawCalls + 20);
+        if (view.budget) expect(triangles).toBeLessThanOrEqual(main.triangles + 15_000);
       }
     }
     await testInfo.attach('draw-calls', {

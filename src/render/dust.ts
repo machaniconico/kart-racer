@@ -1,3 +1,4 @@
+import { driftTier } from './kartDetail';
 import { FIXED_DT } from '../sim/race';
 import type { KartState, Pose } from '../sim/types';
 
@@ -20,6 +21,7 @@ export interface DustParticle {
   readonly x: number;
   readonly y: number;
   readonly z: number;
+  readonly tint: number;
   readonly vx: number;
   readonly vz: number;
 }
@@ -47,7 +49,11 @@ export function createDustState(tick = 0): DustState {
   return { tick, surface: pool(SURFACE_DUST_CAPACITY), drift: pool(DRIFT_SMOKE_CAPACITY), marks: pool(TIRE_MARK_CAPACITY) };
 }
 
-/** Fixed material opacity: growth followed by shrinking supplies the fade. */
+/** Fade by elapsed time and by proximity to eviction during a crowded drift. */
+export function markFade(age: number, slotsLeft: number): number {
+  const t = Math.min(1, Math.max(0, (8 - age) / 2), slotsLeft / 48);
+  return t * t * (3 - 2 * t);
+}
 export function dustScale(age: number): number {
   if (age < 0 || age >= DUST_LIFETIME) return 0;
   const t = age / DUST_LIFETIME;
@@ -92,8 +98,10 @@ export function updateDust(previous: DustState, tick: number, karts: readonly Du
       if (tick - born < LIFETIME_TICKS && born % (kart.id === localKartId ? 3 : 6) === 0
         && (kart.grass || kart.dirt || drifting)) {
         const rear = rearWheel(kart, (born / (kart.id === localKartId ? 3 : 6)) % 2 ? -1 : 1);
+        const tier = kart.grass || kart.dirt ? 0 : driftTier(kart.driftTime);
         insert(kart.grass || kart.dirt ? surface : drift, {
           kartId: kart.id, born, x: rear.x, y: rear.y + 0.15, z: rear.z,
+          tint: tier === 2 ? 0xffd7ab : tier === 1 ? 0xbcefff : 0xffffff,
           vx: -Math.sin(kart.heading) * kart.speed * 0.15,
           vz: -Math.cos(kart.heading) * kart.speed * 0.15,
         });

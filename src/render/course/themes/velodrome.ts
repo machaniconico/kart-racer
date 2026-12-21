@@ -1,9 +1,10 @@
+import * as kit from '../sceneryGeometry';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { sampleTrack } from '../../../sim/track';
 import type { Track } from '../../../sim/types';
 import type { SceneryBudget } from '../CourseTheme';
-import { material, type CourseTheme } from '../buildCourse';
+import type { CourseTheme } from '../buildCourse';
 
 export const velodromePalette = {
   timber: 0x9e7141, apron: 0xb6ec36, plum: 0x341b37,
@@ -12,7 +13,7 @@ export const velodromePalette = {
 
 export const velodrome: CourseTheme = {
   colors: {
-    sky: 0x110c13, skyTop: 0x08060b, skyBottom: 0x281724,
+    sky: 0x110c13, skyTop: 0x251738, skyBottom: 0x834364,
     ground: 0x211d21, road: velodromePalette.timber, shoulder: velodromePalette.apron,
     deck: 0xbb874e, pillar: velodromePalette.steel, line: velodromePalette.white,
     curb: [velodromePalette.amber, velodromePalette.white], rail: velodromePalette.apron,
@@ -23,8 +24,10 @@ export const velodrome: CourseTheme = {
     surfaces: { ice: 0xc8f4f6, boost: 0xffd166, jump: 0xffd166, dirt: 0x9b8061, pit: 0x183c46 },
     dust: 0xc2c8d0,
   },
+  sky: { preset: 'dusk' },
   fog: { color: 0x281724, near: 160, far: 700 },
   lighting: {
+    exposure: 1.22, environmentIntensity: 0.6,
     hemisphere: { sky: 0xffd9a8, ground: 0x4a3236, intensity: 1.05 },
     sun: { color: 0xffe3a1, intensity: 0.9, position: [-130, 170, -100], offset: [-100, 140, -80] },
   },
@@ -36,8 +39,9 @@ export const velodrome: CourseTheme = {
   buildLandmarks(_track, scene) {
     // Floodlit timber without scene lights: buildCourse owns the road material, and an emissive
     // tint is a uniform, so the course keeps the shared shader programs (no light-count variant).
-    const road = scene.getObjectByName('road') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
+    const road = scene.getObjectByName('road') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
     if (road) {
+      road.material = road.material.clone();
       road.material.emissive.setHex(velodromePalette.amber);
       road.material.emissiveIntensity = 0.12;
     }
@@ -45,22 +49,22 @@ export const velodrome: CourseTheme = {
 };
 
 function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): void {
-  const masts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.45, 0.8, 60, 6),
-    material(velodromePalette.steel), budget.trees);
-  const lamps = new THREE.InstancedMesh(new THREE.BoxGeometry(8, 1.5, 2),
-    new THREE.MeshLambertMaterial({ color: velodromePalette.lamp,
+  const masts = new THREE.InstancedMesh(kit.floodMast(60), kit.finish(0xffffff, 0.38, 0.64), budget.trees);
+  const lamps = new THREE.InstancedMesh(kit.floodArray(),
+    new THREE.MeshStandardMaterial({ color: velodromePalette.lamp,
       emissive: velodromePalette.lamp, emissiveIntensity: 2, flatShading: true }), budget.trees);
-  const seats = new THREE.InstancedMesh(new THREE.BoxGeometry(6, 1, 38),
-    material(0xffffff), budget.rocks);
-  const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(21, 0.8, 42),
-    material(velodromePalette.white), budget.flowers);
+  const path = Array.from({ length: budget.rocks * 4 }, (_, i) => sampleTrack(track, i * track.length / (budget.rocks * 4)));
+  const bowl = new THREE.Mesh(kit.seatingBowl(path, velodromePalette.apron), kit.finish());
+  bowl.name = 'velodrome:bowl';
+  const seats = new THREE.InstancedMesh(kit.seatingRib(), kit.finish(0xffecd8, 0.52, 0.25), budget.rocks);
+  const roofs = new THREE.InstancedMesh(kit.canopy(21, 42),
+    kit.finish(velodromePalette.white, 0.42, 0.43), budget.flowers);
   const neon = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 0.6, 42),
     new THREE.MeshBasicMaterial({ color: velodromePalette.apron, toneMapped: false }), budget.flowers);
   neon.name = 'velodrome:neon-ribbons';
   masts.name = 'velodrome:light-towers'; lamps.name = 'velodrome:floodlights';
   seats.name = 'velodrome:seating'; roofs.name = 'velodrome:canopies';
   const transform = new THREE.Object3D();
-  const color = new THREE.Color();
   const place = (mesh: THREE.InstancedMesh, index: number, distance: number,
     offset: number, height: number, scaleY = 1) => {
     const point = sampleTrack(track, distance);
@@ -97,22 +101,18 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
   light.name = 'velodrome:light-beams';
   scene.add(light);
   for (let i = 0; i < budget.rocks; i++) {
-    const row = i % 3;
-    const d = (Math.floor(i / 3) + 0.5) / Math.ceil(budget.rocks / 3) * track.length;
-    const height = 14 + row * 3;
-    place(seats, i, d, 54 + row * 6, height / 2, height);
-    seats.setColorAt(i, color.setHex(row === 1 ? velodromePalette.apron : velodromePalette.plum));
+    place(seats, i, (i + 0.5) / budget.rocks * track.length, 60, 1.35);
   }
   for (let i = 0; i < budget.flowers; i++) {
     const d = (i + 0.5) / budget.flowers * track.length;
-    // The canopy rests on the tallest outer seating tier.
-    place(roofs, i, d, 60, 20.4);
-    place(neon, i, d, 49.5, 20.4);
+    // Leave space for the canopy truss above the upper row.
+    place(roofs, i, d, 60, 22);
+    place(neon, i, d, 49.5, 22);
   }
   for (const mesh of [masts, lamps, seats, roofs]) {
-    mesh.castShadow = mesh !== lamps;
+    mesh.castShadow = mesh === masts;
     mesh.receiveShadow = mesh === seats;
     scene.add(mesh);
   }
-  scene.add(neon);
+  scene.add(neon, bowl);
 }

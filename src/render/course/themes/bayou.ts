@@ -1,3 +1,6 @@
+import { anchors } from '../sceneryPlacement';
+import { cloneCourseMaterial, CourseMaterials } from '../courseMaterials';
+import * as kit from '../sceneryGeometry';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { sampleTrack } from '../../../sim/track';
@@ -23,8 +26,10 @@ export const bayou: CourseTheme = {
     surfaces: { ice: 0x86c7d1, boost: 0xb281ff, jump: 0xc6a3ff, dirt: bayouPalette.mud, pit: bayouPalette.water },
     dust: 0x73694e,
   },
+  sky: { preset: 'night' },
   fog: { color: bayouPalette.fog, near: 75, far: 280 },
   lighting: {
+    exposure: 1.21, environmentIntensity: 0.7,
     hemisphere: { sky: 0xb5c9ed, ground: 0x30524e, intensity: 1.8 },
     sun: { color: 0xc4d4ff, intensity: 1.55, position: [-80, 110, 45], offset: [-60, 85, 35] },
   },
@@ -32,20 +37,29 @@ export const bayou: CourseTheme = {
   budget: { trees: 100, rocks: 48, flowers: 160 },
   atmosphere: { kind: 'fireflies', color: 0xd8ff6e, secondaryColor: 0x7affc8, count: 140, size: 0.52, fallSpeed: -0.25, driftSpeed: 0.7, opacity: 0.82 },
   buildProps,
-  buildLandmarks(track, scene) {
-    const water = scene.getObjectByName('surface:pit') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
-    water.material.emissive.setHex(bayouPalette.water);
-    water.material.emissiveIntensity = 0.45;
+  buildLandmarks(track, scene, materials = new CourseMaterials()) {
+    anchors(track, scene, 'bayou:boathouse', kit.boathouse(),
+      [64, track.def.decks?.[0]?.from ?? track.length / 2], 1, 6, 1.6,
+      materials.get('wood', 0xffffff, THREE.FrontSide, true), Math.PI / 2);
+    const water = scene.getObjectByName('surface:pit') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    if (water) {
+      water.material = cloneCourseMaterial(water.material);
+      water.material.emissive.setHex(bayouPalette.water);
+      water.material.emissiveIntensity = 0.45;
+    }
 
     // Crosswise timber under the road keeps the bridge top smooth for the karts.
-    const timber = new THREE.CylinderGeometry(0.3, 0.3, 2 * track.def.wallHalfWidth + 0.8, 8);
+    const timber = new THREE.LatheGeometry([0, 0.24, 0.3, 0.3, 0.24, 0].map((r, i) => {
+      const end = track.def.wallHalfWidth + 0.4;
+      return new THREE.Vector2(r, [-end, -end, -end + 0.14, end - 0.14, end, end][i]);
+    }), 8);
     timber.rotateZ(Math.PI / 2);
     const timbers: THREE.BufferGeometry[] = [];
     for (const deck of track.def.decks ?? []) for (let d = deck.from + 1; d < deck.to; d += 2) {
       const p = sampleTrack(track, d);
       timbers.push(timber.clone().rotateY(Math.atan2(p.tx, p.tz)).translate(p.x, p.y - 0.65, p.z));
     }
-    const bridge = new THREE.Mesh(mergeGeometries(timbers), material(bayouPalette.wood));
+    const bridge = new THREE.Mesh(mergeGeometries(timbers), materials.get('wood', bayouPalette.wood));
     bridge.name = 'bayou:bridge-logs';
     scene.add(bridge);
     timber.dispose();
@@ -73,6 +87,7 @@ export const bayou: CourseTheme = {
         geometry.computeVertexNormals();
         mesh.geometry.dispose();
         mesh.geometry = geometry;
+        mesh.material = mesh.material.clone();
         mesh.material.emissiveIntensity = 0.15;
         if (--remaining === 0) event.child.removeEventListener('childadded', onLog);
       };
@@ -96,12 +111,12 @@ function clearsRoads(track: Track, x: number, z: number, radius: number): boolea
 function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): void {
   let seed = 1204;
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-  const glow = new THREE.MeshLambertMaterial({ color: bayouPalette.violet,
+  const glow = new THREE.MeshStandardMaterial({ color: bayouPalette.violet,
     emissive: bayouPalette.violet, emissiveIntensity: 1.25, flatShading: true });
-  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.4, 1, 6, 6), material(0x4c5550), budget.trees);
-  const crowns = new THREE.InstancedMesh(new THREE.ConeGeometry(3.2, 5, 7), material(0x24625a), budget.trees);
+  const trunks = new THREE.InstancedMesh(kit.cypress(), kit.finish(0x886c54, 0.48), budget.trees);
+  const crowns = new THREE.InstancedMesh(kit.mossCrown(), kit.finish(0x469880, 0.62), budget.trees);
   const knees = new THREE.InstancedMesh(new THREE.ConeGeometry(0.85, 2, 5), material(0x58614f), budget.rocks);
-  const reeds = new THREE.InstancedMesh(new THREE.ConeGeometry(0.35, 2.8, 4), material(0x579380), budget.flowers);
+  const reeds = new THREE.InstancedMesh(kit.cattails(), kit.finish(), budget.flowers);
   const fungi = new THREE.InstancedMesh(new THREE.SphereGeometry(0.65, 6, 3), glow, budget.flowers);
   trunks.name = 'trunks'; crowns.name = 'bayou:cypress-crowns'; knees.name = 'rocks';
   reeds.name = 'bayou:reeds'; fungi.name = 'flowers';

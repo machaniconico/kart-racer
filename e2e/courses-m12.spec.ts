@@ -5,9 +5,8 @@ import { getTrack } from '../src/sim/tracks';
 
 declare const window: Window & { __kartDebug: KartDebug };
 
-// Seed 127, 1280x720, DPR 1, ten stationary frames including shadows and item boxes.
-// RENDER_BASELINE excludes the M12-06 box addition: 128 / 83_516 + 1 / 6_048.
-const AQUEDUCT_RENDER = { drawCalls: 129, triangles: 89_564 };
+// Full grid and main pass, seed 127, 1280x720, Three CPU counters with stub GL.
+const AQUEDUCT_RENDER = { drawCalls: 152, triangles: 132_958, main: { drawCalls: 141, triangles: 117_602 } };
 
 // Match the existing course golden gate. CI pinning belongs to the publish flow;
 // missing platforms remain annotated until their images have been captured.
@@ -49,11 +48,12 @@ test('M12-34: AQUEDUCT completes three laps through lower, upper, crossing and l
       const { calls: drawCalls, triangles } = renderer.renderer.info.render;
       samples.push({ drawCalls, triangles });
     }
+    const full = renderer.measureFullFrame(() => renderer.update(state, snapshot, 1, 0, 'race'));
     const png = renderer.renderer.domElement.toDataURL('image/png').split(',')[1]!;
     // The route gate isolates driving from pickups, without changing kart performance.
     Object.assign(debug.state, createRace(127, { trackId: 'aqueduct', itemBoxes: false }));
     debug.advance(0);
-    return { samples, png, minimap };
+    return { samples, png, minimap, full };
   });
   await testInfo.attach('aqueduct-start-grid', { body: Buffer.from(grid.png, 'base64'), contentType: 'image/png' });
   await testInfo.attach('aqueduct-minimap', { body: Buffer.from(grid.minimap, 'base64'), contentType: 'image/png' });
@@ -62,8 +62,12 @@ test('M12-34: AQUEDUCT completes three laps through lower, upper, crossing and l
       expect(Buffer.from(png, 'base64')).toMatchSnapshot(name, { threshold: 0.2, maxDiffPixels: 0 });
     }
   }
-  await testInfo.attach('aqueduct-render-baseline', { body: JSON.stringify(grid.samples), contentType: 'application/json' });
-  for (const sample of grid.samples) expect(sample).toEqual(AQUEDUCT_RENDER);
+  await testInfo.attach('aqueduct-render-baseline', { body: JSON.stringify({ samples: grid.samples, full: grid.full }), contentType: 'application/json' });
+  expect(grid.full.drawCalls).toBeLessThanOrEqual(200);
+  expect(grid.full.triangles).toBeLessThanOrEqual(60 * getTrack('aqueduct').length + 30_000);
+  const { main, ...full } = AQUEDUCT_RENDER;
+  expect(grid.full).toEqual(full);
+  for (const sample of grid.samples) expect(sample).toEqual(main);
   await page.locator('#resume-race').click();
   await expect.poll(() => page.evaluate(() => window.__kartDebug.state.phase), { timeout: 30_000 }).toBe('racing');
   const route = await page.evaluate(() => {

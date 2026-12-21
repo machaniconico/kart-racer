@@ -2,10 +2,15 @@ import * as THREE from 'three';
 import { FIXED_DT, TRICK_ANIM_DURATION, getTrack, projectToTrack, rollAt, sampleTrack, surfaceHeightAt, windAt } from '../sim';
 import type { KartClass, KartState, Pose, RaceEvent, RaceState, Track, TrackId } from '../sim';
 import { buildKartModel, updateKartModelMotion, type KartModelParts } from './kartModel';
-import { ItemBurstSystem, type BurstKind } from './itemBurst';
+import { PostProcessPipeline } from './postProcess';
+import { DynamicLightPool } from './dynamicLights';
+import { DriftSparkSystem } from './driftSparks';
+import { SlipstreamVisuals } from './slipstreamVisuals';
+import { cameraShake, addTrauma, type Impulse } from './cameraShake';
+import { enableInstanceOpacity, ItemBurstSystem, type BurstKind } from './itemBurst';
 import { widthAt } from '../sim/corridor';
 import { surfaceAt } from '../sim/surfaces';
-import { createDustState, dustScale, updateDust, SURFACE_DUST_CAPACITY, DRIFT_SMOKE_CAPACITY, TIRE_MARK_CAPACITY } from './dust';
+import { createDustState, DUST_LIFETIME, dustScale, markFade, updateDust, SURFACE_DUST_CAPACITY, DRIFT_SMOKE_CAPACITY, TIRE_MARK_CAPACITY } from './dust';
 import type { DustState } from './dust';
 import { LOOK_AHEAD_DISTANCE, lookAheadOffset, trackTurn } from './cameraLookAhead';
 import type { RenderSnapshot } from './snapshot';
@@ -14,7 +19,9 @@ import { BASE_FOV, boostFov, racingEffectsKart } from './cameraFov';
 import { SpeedLines, speedLineOpacity } from './speedLines';
 import { FRONT_WHEEL_INDICES, frontWheelYaw, slipstreamLineOpacity, trickPitchAngle } from './kartDetail';
 import { buildCourse, disposeObjectTree, type Course } from './course/buildCourse';
-import { AtmosphereSystem } from './course/atmosphere';
+import { courseVisibility } from './course/courseVisibility';
+import { configureOutput, courseLighting } from './course/courseLighting';
+import { AtmosphereSystem, softParticleMap } from './course/atmosphere';
 import type { CourseTheme } from './course/CourseTheme';
 import { meadow } from './course/themes/meadow';
 import { canyon } from './course/themes/canyon';
@@ -37,7 +44,7 @@ import { chasm } from './course/themes/chasm';
 import { velodrome } from './course/themes/velodrome';
 import { spire } from './course/themes/spire';
 import { aqueduct } from './course/themes/aqueduct';
-import { attachKartEffects, boxCoreRadius, createBoxAnim, type BoxAnim, createEntityMesh, createWarmupMeshes, BOLT_TRAIL_COUNT, projectileTrailColor, projectileTrailSpark, createHitTracker, hitElapsed, HIT_SQUASH_TIME, stepBoxAnim, type HitTracker, entityPose, updateKartEffects, type KartEffectVisuals } from './itemVisuals';
+import { KartPlasmaBatches, attachKartEffects, boxCoreRadius, createBoxAnim, type BoxAnim, createEntityMesh, createWarmupMeshes, BOLT_TRAIL_COUNT, projectileTrailColor, projectileTrailSpark, createHitTracker, hitElapsed, stepBoxAnim, type HitTracker, entityPose, updateKartEffects, type KartEffectVisuals } from './itemVisuals';
 
 const themes: Readonly<Record<TrackId, CourseTheme>> = {
   meadow, canyon, snowpeak, neon, harbor, forest, volcano, skyline,
@@ -105,13 +112,9 @@ export function respawnedKarts(events: readonly RaceEvent[]): Set<number> {
   return new Set(events.filter((event) => event.type === 'fall').map((event) => event.kartId));
 }
 
-function material(color: number): THREE.MeshLambertMaterial {
-  return new THREE.MeshLambertMaterial({ color, flatShading: true });
-}
-
 function detachSharedItemMeshes(root: THREE.Object3D): void {
   const shared: THREE.Object3D[] = [];
-  root.traverse(object => { if (object instanceof THREE.Mesh && object.userData.pose) shared.push(object); });
+  root.traverse(object => { if (object instanceof THREE.Mesh && (object.userData.pose || object.userData.sharedItem)) shared.push(object); });
   shared.forEach(object => object.removeFromParent());
 }
 
@@ -120,8 +123,8 @@ interface EventBurst { kind: BurstKind; color?: number }
 export const EVENT_BURSTS: Partial<Record<RaceEvent['type'], EventBurst>> = {
   pickup: { kind: 'use', color: 0x52f2ff },
   use: { kind: 'use', color: 0xffe45e },
-  boost: { kind: 'boost' },
-  auto_start: { kind: 'boost' },
+  boost: { kind: 'boost', color: 0xff981f },
+  auto_start: { kind: 'boost', color: 0x65e5ff },
   hit: { kind: 'hit' },
   block: { kind: 'shield', color: 0x4dffb8 },
   aura_start: { kind: 'shield', color: 0xff5ce6 },
@@ -129,7 +132,9 @@ export const EVENT_BURSTS: Partial<Record<RaceEvent['type'], EventBurst>> = {
 
 interface KartVisual extends KartModelParts {
   kartClass: KartClass;
-  sparks: THREE.InstancedMesh;
+  sparks: DriftSparkSystem;
+  airTime: number;
+  trickTime: number;
   hit: HitTracker;
   effects: KartEffectVisuals;
   speed: number;
@@ -149,6 +154,7 @@ export class GameRenderer {
   private readonly track: Track;
   readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
+  private environment: THREE.WebGLRenderTarget | null = null;
   private readonly camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.2, 650);
   private readonly sun: THREE.DirectionalLight;
   private readonly cameraTarget = new THREE.Vector3();
@@ -162,11 +168,19 @@ export class GameRenderer {
   private readonly dustTransform = new THREE.Object3D();
   private readonly kartVisuals: KartVisual[] = [];
   private readonly boxCubes: THREE.InstancedMesh;
-  private readonly boxCores: THREE.InstancedMesh;
+  private readonly boxCores: THREE.InstancedMesh<THREE.IcosahedronGeometry, THREE.MeshStandardMaterial>;
   private readonly boxRings: THREE.InstancedMesh;
   private readonly boltTrail: THREE.InstancedMesh;
   private readonly trailTint = new THREE.Color();
   private readonly trailSpark = { x: 0, z: 0, scale: 0 };
+  private readonly wind = new SlipstreamVisuals();
+  private readonly post: PostProcessPipeline;
+  private readonly lights: DynamicLightPool;
+  private trauma = 0;
+  private impact = 0;
+  private lightning = false;
+  private superBoost = false;
+  private readonly plasma = new KartPlasmaBatches(this.scene);
   private readonly itemBurst = new ItemBurstSystem(this.scene);
   private readonly boxAnims: BoxAnim[];
   private readonly entities = new Map<number, THREE.Mesh>();
@@ -199,8 +213,6 @@ export class GameRenderer {
     this.renderer = options?.webgl ?? new THREE.WebGLRenderer({ canvas, antialias: !mobile, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = mobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.setClearColor(theme.colors.sky);
     this.scene.fog = new THREE.Fog(theme.fog.color, theme.fog.near, theme.fog.far);
     const { hemisphere, sun } = theme.lighting;
     this.scene.add(new THREE.HemisphereLight(hemisphere.sky, hemisphere.ground, hemisphere.intensity));
@@ -208,20 +220,32 @@ export class GameRenderer {
     this.sun.position.set(...sun.position);
     this.sunOffset = new THREE.Vector3(...sun.offset);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.mapSize.setScalar(mobile ? 1024 : 2048);
     Object.assign(this.sun.shadow.camera, { left: -38, right: 38, top: 38, bottom: -38, near: 1, far: 230 });
+    this.sun.shadow.camera.updateProjectionMatrix();
     this.sun.shadow.bias = -0.0008;
     this.sun.shadow.normalBias = 0.08;
-    this.scene.add(this.sun, this.sun.target);
+    this.scene.add(this.sun, this.sun.target, this.wind);
+    this.lights = new DynamicLightPool(this.scene, theme);
     this.course = buildCourse(this.track, theme);
     this.scene.add(this.course.group);
+    const cull = courseVisibility(this.course.group, this.sun, theme.fog.far);
+    this.scene.onBeforeRender = () => cull(this.camera);
     this.setRoster(initial.karts);
     const cubeGeometry = new THREE.BoxGeometry(1.2, 1.2, 1.2);
     // Sized for the course, not this race: a time-attack race (no boxes) may build the renderer a later race reuses.
     const boxSlots = Math.max(initial.boxes.length, this.track.boxPoses.length);
-    this.boxCubes = new THREE.InstancedMesh(cubeGeometry, material(0x9ce9d2), boxSlots);
-    this.boxCores = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), material(0xfff4a3), boxSlots);
-    this.boxRings = new THREE.InstancedMesh(new THREE.TorusGeometry(0.75, 0.06, 6, 20), material(0xc9fff0), boxSlots);
+    this.boxCubes = new THREE.InstancedMesh(cubeGeometry, new THREE.MeshPhysicalMaterial({
+      color: 0x54edf9, transparent: true, opacity: 0.47, depthWrite: false,
+      roughness: 0.12, metalness: 0.32, iridescence: 1, iridescenceIOR: 1.6,
+      emissive: 0x1262bb, emissiveIntensity: 0.65,
+    }), boxSlots);
+    this.boxCores = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({
+      color: 0xffed79, emissive: 0xffa818, emissiveIntensity: 2.2, roughness: 0.22, metalness: 0.28,
+    }), boxSlots);
+    this.boxRings = new THREE.InstancedMesh(new THREE.TorusGeometry(0.94, 0.075, 6, 20), new THREE.MeshStandardMaterial({
+      color: 0xb6fff9, emissive: 0x18ffe7, emissiveIntensity: 1.3, metalness: 0.82, roughness: 0.17,
+    }), boxSlots);
     this.boxAnims = Array.from({ length: boxSlots }, createBoxAnim);
     this.boxCubes.castShadow = true;
     for (const mesh of [this.boxCubes, this.boxCores, this.boxRings]) {
@@ -231,8 +255,8 @@ export class GameRenderer {
       this.scene.add(mesh);
     }
     // One instanced draw for every projectile tint, including the original bolt trail.
-    this.boltTrail = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.22), new THREE.MeshBasicMaterial({
-      toneMapped: false, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending,
+    this.boltTrail = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.29), new THREE.MeshBasicMaterial({
+      toneMapped: false, transparent: true, opacity: 1, depthWrite: false, blending: THREE.AdditiveBlending,
     }), BOLT_TRAIL_COUNT * 16);
     this.boltTrail.count = 0;
     this.boltTrail.frustumCulled = false;
@@ -242,13 +266,20 @@ export class GameRenderer {
     this.scene.add(this.boltTrail);
     this.speedLines = new SpeedLines(canvas);
     this.dust = createDustState(initial.tick);
-    const smokeGeometry = new THREE.IcosahedronGeometry(0.5, 0);
+    const smokeMap = softParticleMap();
     const makePool = (name: string, capacity: number, color: number, marks = false) => {
-      const geometry = marks ? new THREE.PlaneGeometry(0.26, 0.7).rotateX(-Math.PI / 2) : smokeGeometry;
+      const geometry = marks ? new THREE.PlaneGeometry(0.26, 0.7).rotateX(-Math.PI / 2) : new THREE.PlaneGeometry(1.45, 1.45);
       const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshBasicMaterial({
-        color, transparent: true, depthWrite: false, opacity: marks ? 0.32 : 0.28,
+        color, map: marks ? null : smokeMap, transparent: true, depthWrite: false, opacity: marks ? 0.32 : 0.28,
         polygonOffset: marks, polygonOffsetFactor: marks ? -1 : 0, polygonOffsetUnits: marks ? -1 : 0,
       }), capacity);
+      enableInstanceOpacity(mesh.material);
+      geometry.setAttribute('instanceOpacity', new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1)
+        .setUsage(THREE.DynamicDrawUsage));
+      if (!marks) {
+        mesh.setColorAt(0, this.trailTint);
+        mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+      }
       mesh.name = name;
       mesh.count = 0;
       mesh.frustumCulled = false;
@@ -263,7 +294,16 @@ export class GameRenderer {
     };
     this.atmosphere = theme.atmosphere ? new AtmosphereSystem(theme.atmosphere) : null;
     if (this.atmosphere) this.scene.add(this.atmosphere.points);
+    this.post = new PostProcessPipeline(this.renderer, this.scene, this.camera, mobile);
     this.resize();
+    try {
+      this.environment = courseLighting(this.renderer, this.scene, theme);
+      configureOutput(this.renderer, theme);
+      this.renderer.setClearColor(theme.colors.sky);
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
   }
 
   /** Repaint karts by id (array index); missing karts are built, extra ones hidden. */
@@ -284,14 +324,18 @@ export class GameRenderer {
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
     this.speedLines.resize(w, h);
+    this.post.resize(w, h);
   }
 
   private buildKart(color: number, kartClass: KartClass, number: number): KartVisual {
-    const parts = buildKartModel({ color, kartClass, number });
-    const sparks = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.13), new THREE.MeshBasicMaterial({ color: 0x64e3ff }), 12);
+    const parts = buildKartModel({ color, kartClass, number, compact: number - 1 !== this.localKartId });
+    const sparks = new DriftSparkSystem();
     parts.root.add(sparks);
-    return { ...parts, kartClass, sparks, hit: createHitTracker(), effects: attachKartEffects(parts.root),
-      speed: 0, brakeUntil: -Infinity };
+    const effects = attachKartEffects(parts.root);
+    parts.body.add(effects.flame);
+    this.plasma.register(effects);
+    return { ...parts, kartClass, sparks, hit: createHitTracker(), effects,
+      airTime: 0, trickTime: 0, speed: 0, brakeUntil: -Infinity };
   }
 
   private ensureKartVisual(id: number, color: number, kartClass: KartClass): KartVisual {
@@ -301,7 +345,7 @@ export class GameRenderer {
     if (old) {
       old.root.removeFromParent();
       detachSharedItemMeshes(old.root);
-      // Only the cone geometry is shared; the two flame materials belong to this kart.
+      // The cone and exhaust geometries are shared; the two flame materials belong to this kart.
       old.effects.flame.removeFromParent();
       old.effects.flame.material.dispose();
       old.effects.flameCore.material.dispose();
@@ -341,6 +385,8 @@ export class GameRenderer {
     const root = new THREE.Group();
     root.rotation.order = 'YXZ';
     const body = source.body.clone();
+    // Exhaust follows the chassis, but a ghost only copies the model.
+    body.remove(body.children[source.body.children.indexOf(source.effects.flame)]);
     const wheels = source.wheels.map((wheel) => body.children[source.body.children.indexOf(wheel)]);
     const ghostMaterial = new THREE.MeshStandardMaterial({ color: 0x9cddff, roughness: 0.8, map: null,
       transparent: true, opacity: 0.38, depthWrite: false });
@@ -406,10 +452,16 @@ export class GameRenderer {
       throw new RangeError(`Renderer course ${this.track.def.id} does not match race course ${state.trackId}; recreate GameRenderer`);
     }
     this.elapsed += dt;
-    this.course.update(state.time);
-    this.updateDust(state, respawned);
+    this.course.update(state.time, this.reducedMotion, this.elapsed);
+    this.wind.count = 0;
+    this.plasma.clear();
     const modeChanged = mode !== this.lastMode;
     if (modeChanged) { this.cameraReady = false; this.lastMode = mode; }
+    const driving = mode === 'race' && state.phase === 'racing';
+    if (!driving || this.reducedMotion || respawned.has(this.localKartId)) {
+      this.trauma = this.impact = 0;
+      this.lightning = false;
+    }
     for (const kart of state.karts) {
       const visual = this.ensureKartVisual(kart.id, kart.color, kart.kartClass ?? 'balanced');
       visual.root.visible = true;
@@ -430,22 +482,21 @@ export class GameRenderer {
       const wheelYaw = frontWheelYaw(kart.steer);
       for (const index of FRONT_WHEEL_INDICES) visual.wheels[index]!.rotation.y = wheelYaw;
       const sinceHit = hitElapsed(visual.hit, kart.spinTime, fell, this.elapsed);
-      visual.sparks.visible = kart.driftTime > 0.15 || sinceHit < HIT_SQUASH_TIME;
-      if (visual.sparks.visible) {
-        (visual.sparks.material as THREE.MeshBasicMaterial).color.setHex(kart.driftTime >= 1.5 ? 0xffae48 : kart.driftTime >= 0.65 ? 0x47dfff : 0xe2f7ea);
-        for (let j = 0; j < visual.sparks.count; j++) {
-          const t = ((this.elapsed * 2 + j / 12) % 1);
-          this.transform.position.set((j % 2 ? -1 : 1) * (1.02 + t * 0.5), 0.2 + Math.sin(t * Math.PI) * 0.55, -1 - t * 2.4);
-          this.transform.rotation.set(t * 6, t * 8, 0);
-          this.transform.scale.setScalar(1 - t * 0.65);
-          this.transform.updateMatrix();
-          visual.sparks.setMatrixAt(j, this.transform.matrix);
+      visual.sparks.update(driving && !fell ? kart.driftTime : 0, kart.speed, this.elapsed, sinceHit, this.reducedMotion);
+      if (driving && !fell && !this.reducedMotion) {
+        if (visual.airTime > 0.18 && kart.airTime === 0) {
+          this.itemBurst.spawn('landing', kart.x, kart.y + 0.13, kart.z);
+          if (kart.id === this.localKartId && visual.airTime > 0.25) this.kick('landing');
         }
-        visual.sparks.instanceMatrix.needsUpdate = true;
+        if (kart.trickAnimTime > visual.trickTime) this.itemBurst.spawn('trick', kart.x, kart.y + 0.8, kart.z);
       }
+      visual.airTime = driving ? kart.airTime : 0;
+      visual.trickTime = kart.trickAnimTime;
       // Countdown reuses boostTime/auraTime for other meanings: flame and aura only render while racing.
       const effectsKart = racingEffectsKart(kart, state.phase);
       updateKartEffects(visual.effects, effectsKart, this.elapsed, state.time, this.reducedMotion, sinceHit);
+      this.plasma.add(visual.effects);
+      if (driving) this.wind.submit(visual.root, kart.slipstreamTime, this.elapsed, this.reducedMotion);
       // Hold the light briefly so frames between simulation ticks don't flicker.
       if (fell || state.phase !== 'racing') visual.brakeUntil = -Infinity;
       else if (visual.speed - kart.speed > 0.15) visual.brakeUntil = this.elapsed + 0.12;
@@ -459,7 +510,9 @@ export class GameRenderer {
     } else if (modeChanged) {
       this.itemBurst.clear();
     }
+    this.itemBurst.setHDR(this.post.enabled && !this.reducedMotion);
     this.itemBurst.update(dt, this.reducedMotion);
+    this.boxCores.material.emissiveIntensity = 2.2 + (this.reducedMotion ? 0 : 0.8 * Math.sin(this.elapsed * Math.PI * 4));
     state.boxes.forEach((item, i) => {
       const presence = stepBoxAnim(this.boxAnims[i] ??= createBoxAnim(), item.respawnTime <= 0, dt);
       const t = this.reducedMotion ? 0 : this.elapsed;
@@ -470,10 +523,10 @@ export class GameRenderer {
       t3.rotation.set(t * 0.6 + i, t * 1.2 + i, 0);
       t3.updateMatrix();
       this.boxCubes.setMatrixAt(i, t3.matrix);
-      t3.rotation.set(Math.PI / 2, t * 1.5 + i, 0);
+      t3.rotation.set(1.1, t * 1.5 + i, 0, 'YXZ');
       t3.updateMatrix();
       this.boxRings.setMatrixAt(i, t3.matrix);
-      t3.rotation.set(0, 0, 0);
+      t3.rotation.set(0, -t * 2 + i, 0, 'XYZ');
       t3.scale.setScalar(presence * boxCoreRadius(this.elapsed + i * 0.17, this.reducedMotion));
       t3.updateMatrix();
       this.boxCores.setMatrixAt(i, t3.matrix);
@@ -500,14 +553,16 @@ export class GameRenderer {
     for (const item of state.projectiles) {
       const tint = projectileTrailColor(item.kind);
       if (tint === null) continue;
-      this.trailTint.setHex(tint);
       const mesh = this.entities.get(item.id)!;
       const heading = angleMix(previous.entities.get(item.id)?.heading ?? item.heading, item.heading, alpha);
       for (let k = 0; k < BOLT_TRAIL_COUNT && trail < this.boltTrail.instanceMatrix.count; k++, trail++) {
         const spark = projectileTrailSpark(item.kind, heading, k, this.trailSpark);
-        this.transform.position.set(mesh.position.x + spark.x, mesh.position.y, mesh.position.z + spark.z);
-        this.transform.rotation.set(k, k * 2, 0);
-        this.transform.scale.setScalar(spark.scale);
+        const wave = this.reducedMotion ? 0 : Math.sin(this.elapsed * 23 - k * 1.4);
+        const size = spark.scale * (1 + wave * 0.12);
+        this.transform.position.set(mesh.position.x + spark.x, mesh.position.y + wave * k * 0.035, mesh.position.z + spark.z);
+        this.transform.rotation.set(0, heading, k + wave, 'XYZ');
+        this.transform.scale.set(size, size, size * (1.85 + wave * 0.24));
+        this.trailTint.setHex(tint).multiplyScalar(1.65 - k * 0.16);
         this.transform.updateMatrix();
         this.boltTrail.setMatrixAt(trail, this.transform.matrix);
         this.boltTrail.setColorAt(trail, this.trailTint);
@@ -585,15 +640,30 @@ export class GameRenderer {
       ? boostFov(this.camera.fov, { boostTime: player.boostTime, phase: state.phase, reducedMotion: this.reducedMotion }, dt)
       : BASE_FOV;
     if (fov !== this.camera.fov) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
-    this.speedLines.update(kicking && state.phase === 'racing' ? slipstreamLineOpacity(speedLineOpacity(player.speed, player.boostTime, this.reducedMotion), player.slipstreamTime, this.reducedMotion) : 0);
+    const boost = !!(driving && player && player.boostTime > 0);
+    if (!boost) this.superBoost = false;
+    const auto = this.superBoost || !!(driving && player && player.effects.autoTime > 0);
+    this.lights.update(playerVisual?.root, boost, auto, driving && player ? player.driftTime : 0, dt, this.reducedMotion);
+    const shake = cameraShake(this.trauma, this.elapsed, dt, this.reducedMotion || !kicking, this.lightning);
+    this.trauma = shake.trauma;
+    if (!this.trauma) this.lightning = false;
+    // lookAt rebuilds orientation each frame, so impulses never enter follow smoothing.
+    if (shake.pitch || shake.yaw || shake.roll) {
+      this.camera.rotateX(shake.pitch);
+      this.camera.rotateY(shake.yaw);
+      this.camera.rotateZ(shake.roll);
+    }
+    this.updateDust(state, respawned);
+    const opacity = kicking && driving ? slipstreamLineOpacity(
+      speedLineOpacity(player.speed, auto ? 1 : player.boostTime, this.reducedMotion), player.slipstreamTime, this.reducedMotion) : 0;
+    this.speedLines.update(opacity, auto ? 'auto' : boost ? 'boost' : player && player.slipstreamTime > 0 ? 'slipstream' : 'normal', dt);
     this.course.sky.position.copy(this.camera.position);
     // Without a local kart (spectating, roster mismatch) the sun follows the camera target instead.
     const sunAnchor = playerVisual ? playerVisual.root.position : this.cameraTarget;
     this.sun.position.copy(sunAnchor).add(this.sunOffset);
     this.sun.target.position.copy(sunAnchor);
     this.atmosphere?.update(sunAnchor, this.elapsed, windAt(this.track, state.time), this.reducedMotion);
-    // Basic materials still have distinct instanced/opaque variants. A first drift also reveals
-    // the existing sparks and boost flame; warm one representative of each without changing looks.
+    // Warm the driving looks before the first drift or boost.
     const drivingWarmup = this.dustWarmed ? [] : this.kartVisuals.slice(0, 1)
       .flatMap(visual => [visual.sparks, visual.effects.flame])
       .map(mesh => ({ mesh, visible: mesh.visible, culled: mesh.frustumCulled, scale: mesh.scale.clone() }));
@@ -614,12 +684,13 @@ export class GameRenderer {
         mesh.instanceMatrix.needsUpdate = true;
       }
     }
-    // Every item effect look (lambert and vertex-colored variants) is drawn once per WebGLRenderer,
+    // Every vertex-colored PBR item look is drawn once per WebGLRenderer,
     // invisibly, so its first in-race appearance never compiles a program.
     const itemWarmup = itemLooksWarmed.has(this.renderer) ? [] : createWarmupMeshes();
     itemLooksWarmed.add(this.renderer);
     if (itemWarmup.length) this.scene.add(...itemWarmup);
-    this.renderer.render(this.scene, this.camera);
+    this.post.render(dt, boost || auto ? 1 : 0, this.impact, this.reducedMotion);
+    this.impact = Math.max(0, this.impact - dt * 5);
     itemWarmup.forEach(mesh => mesh.removeFromParent());
     for (const { mesh, visible, culled, scale } of drivingWarmup) {
       mesh.visible = visible;
@@ -630,11 +701,26 @@ export class GameRenderer {
     this.dustWarmed = true;
   }
 
+  private kick(kind: Impulse, distance = 0) {
+    if (this.reducedMotion) return;
+    this.trauma = addTrauma(this.trauma, kind, distance);
+    if (kind === 'storm') this.lightning = true;
+    if (kind === 'storm' || kind === 'hit' || kind === 'explosion') {
+      this.impact = Math.max(this.impact, addTrauma(0, kind, distance));
+    }
+  }
+
   private spawnItemBursts(state: RaceState, events: readonly RaceEvent[]): void {
+    const player = state.karts[this.localKartId];
     for (const event of events) {
       if (event.type === 'storm') {
+        this.kick('storm');
+        const targets = event.value ?? 0;
+        const strike = player && (targets & (1 << player.id)) ? player
+          : state.karts.find(kart => targets & (1 << kart.id)) ?? player;
+        if (strike) this.lights.flash('storm', strike.x, strike.y + 1, strike.z);
         for (const kart of state.karts) {
-          if ((event.value ?? 0) & (1 << kart.id)) this.itemBurst.spawn('zap', kart.x, kart.y + 0.25, kart.z);
+          if (targets & (1 << kart.id)) this.itemBurst.spawn('zap', kart.x, kart.y + 0.25, kart.z, undefined, kart.heading);
         }
         continue;
       }
@@ -643,6 +729,8 @@ export class GameRenderer {
         const target = state.karts.find(kart => (event.value ?? 0) & (1 << kart.id));
         const p = projectToTrack(this.track, event.x, event.z, target?.trackDistance, target?.y);
         const y = surfaceHeightAt(this.track, p.distance, p.offset);
+        this.lights.flash('explosion', event.x, y + 1.1, event.z);
+        if (player) this.kick('explosion', Math.hypot(event.x - player.x, y - player.y, event.z - player.z));
         this.itemBurst.spawn('explosion', event.x, y + 0.7, event.z);
         continue;
       }
@@ -650,11 +738,21 @@ export class GameRenderer {
       const kart = state.karts[event.kartId];
       if (!burst || !kart) continue;
       const { kind } = burst;
+      if (kind === 'hit') {
+        this.lights.flash('hit', kart.x, kart.y + 1, kart.z);
+        if (kart === player) this.kick('hit');
+      }
       if (kind === 'boost') {
+        if (kart === player) {
+          this.superBoost = (event.value ?? 0) >= 3;
+          this.kick('boost');
+          this.lights.flash(this.superBoost || event.type === 'auto_start' ? 'auto' : 'boost',
+            kart.x - Math.sin(kart.heading) * 1.8, kart.y + 0.8, kart.z - Math.cos(kart.heading) * 1.8);
+        }
         this.itemBurst.spawn(kind, kart.x - Math.sin(kart.heading) * 1.4, kart.y + 0.55,
-          kart.z - Math.cos(kart.heading) * 1.4, (event.value ?? 0) >= 3 || event.type === 'auto_start' ? 0x65e5ff : undefined);
+          kart.z - Math.cos(kart.heading) * 1.4, (event.value ?? 0) >= 3 ? 0x65e5ff : burst.color, kart.heading);
       } else {
-        this.itemBurst.spawn(kind, kart.x, kart.y + 0.8, kart.z, burst.color);
+        this.itemBurst.spawn(kind, kart.x, kart.y + 0.8, kart.z, burst.color, kart.heading);
       }
     }
   }
@@ -675,29 +773,41 @@ export class GameRenderer {
     for (const kind of ['surface', 'drift'] as const) {
       const mesh = this.dustMeshes[kind];
       let count = 0;
+      const alpha = mesh.geometry.getAttribute('instanceOpacity');
       for (const particle of this.dust[kind].slots) {
         if (!particle) continue;
         const age = (state.tick - particle.born) * FIXED_DT;
         transform.position.set(particle.x + particle.vx * age, particle.y + 0.9 * age, particle.z + particle.vz * age);
-        transform.rotation.set(0, 0, 0);
+        transform.quaternion.copy(this.camera.quaternion);
+        alpha.setX(count, (1 - age / DUST_LIFETIME) ** 2 * (this.reducedMotion ? 0.6 : 1.6));
+        mesh.setColorAt(count, this.trailTint.setHex(particle.tint));
         transform.scale.setScalar(dustScale(age));
         transform.updateMatrix();
         mesh.setMatrixAt(count++, transform.matrix);
       }
       mesh.count = count;
+      mesh.instanceColor!.needsUpdate = true;
+      alpha.needsUpdate = true;
       mesh.instanceMatrix.needsUpdate = true;
     }
     const mesh = this.dustMeshes.marks;
+    const alpha = mesh.geometry.getAttribute('instanceOpacity');
     let count = 0;
-    for (const mark of this.dust.marks.slots) {
+    const { slots, next } = this.dust.marks;
+    for (let i = 0; i < slots.length; i++) {
+      const mark = slots[i];
       if (!mark) continue;
       transform.position.set(mark.x, mark.y, mark.z);
       transform.rotation.set(mark.pitch, mark.heading, mark.roll, 'YXZ');
-      transform.scale.setScalar(1);
+      const fade = markFade((state.tick - mark.born) * FIXED_DT, (i - next + slots.length) % slots.length + 1);
+      if (!fade) continue;
+      alpha.setX(count, fade);
+      transform.scale.set(0.65 + fade * 0.35, 1, 1);
       transform.updateMatrix();
       mesh.setMatrixAt(count++, transform.matrix);
     }
     mesh.count = count;
+    alpha.needsUpdate = true;
     mesh.instanceMatrix.needsUpdate = true;
   }
 
@@ -712,6 +822,21 @@ export class GameRenderer {
   getCameraPosition(): { x: number; y: number; z: number } {
     const { x, y, z } = this.camera.position;
     return { x, y, z };
+  }
+
+  /** Three normally resets its counters after shadow rendering. Profile a
+   * complete frame without changing the shared renderer's reset policy. */
+  measureFullFrame(draw: () => void) {
+    const { info } = this.renderer;
+    const previous = info.autoReset;
+    try {
+      info.autoReset = false;
+      info.reset();
+      draw();
+      return { drawCalls: info.render.calls, triangles: info.render.triangles };
+    } finally {
+      info.autoReset = previous;
+    }
   }
 
   getDrawCalls(): number {
@@ -731,11 +856,17 @@ export class GameRenderer {
    * - `looks`: one geometry + material per entity kind (bolt/trap/seeker/skycomet/bomb/decoy/orbit),
    *   used by createEntityMesh() for projectiles/traps and each kart's orbit/held meshes. Detached
    *   here without disposal (marked by userData.pose, which only createEntityMesh sets).
-   * - `flameGeometry`: geometry only; disposing it is harmless (re-uploaded on next use), so the
+   * - Both additive aura rings detach together via the sharedItem flag.
+   * - Flame and exhaust geometry only; disposing it is harmless (re-uploaded on next use), so the
    *   kart flame mesh is disposed with the tree as before.
    */
   disposeScene(): void {
+    this.scene.onBeforeRender = THREE.Scene.prototype.onBeforeRender;
+    this.scene.environment = null;
+    this.environment?.dispose();
+    this.environment = null;
     this.motionQuery?.removeEventListener?.('change', this.onMotionChange);
+    this.post.dispose();
     this.itemBurst.dispose();
     detachSharedItemMeshes(this.scene);
     this.entities.clear();

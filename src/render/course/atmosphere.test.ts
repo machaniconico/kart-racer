@@ -44,6 +44,7 @@ describe('AtmosphereSystem & theme atmosphere specs', () => {
     const anchor = new THREE.Vector3(100, 10, -50);
     sys.update(anchor, 1.0, 1.5, false);
     expect(sys.points.visible).toBe(true);
+    expect((sys.points.material as THREE.PointsMaterial).toneMapped).toBe(false);
     const pos = sys.points.geometry.getAttribute('position') as THREE.BufferAttribute;
     expect(pos.count).toBe(snowpeak.atmosphere!.count);
     const firstX = pos.getX(0);
@@ -53,5 +54,25 @@ describe('AtmosphereSystem & theme atmosphere specs', () => {
     sys.update(anchor, 3.0, 1.5, true);
     expect(sys.points.visible).toBe(false);
     sys.dispose();
+  });
+
+  it('uses a soft radial sprite and disposes it with the particle system', () => {
+    const sys = new AtmosphereSystem(snowpeak.atmosphere!);
+    const material = sys.points.material as THREE.PointsMaterial;
+    expect(material.alphaTest).toBe(0.02);
+    expect(material.map).toBeInstanceOf(THREE.DataTexture);
+    const map = material.map as THREE.DataTexture;
+    expect([map.image.width, map.image.height]).toEqual([32, 32]);
+    const alpha = (x: number, y: number) => map.image.data![(y * 32 + x) * 4 + 3]!;
+    expect(alpha(15, 15)).toBeGreaterThan(250);
+    expect(alpha(23, 15)).toBeGreaterThan(alpha(28, 15));
+    expect(alpha(28, 15)).toBeGreaterThan(0);
+    expect(alpha(23, 15)).toBe(alpha(15, 23));
+    expect(alpha(0, 15)).toBe(0);
+    expect(alpha(0, 0)).toBe(0);
+    let disposals = 0;
+    map.addEventListener('dispose', () => { disposals++; });
+    sys.dispose();
+    expect(disposals).toBe(1);
   });
 });

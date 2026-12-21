@@ -1,3 +1,5 @@
+import { anchors } from '../sceneryPlacement';
+import * as kit from '../sceneryGeometry';
 import * as THREE from 'three';
 import { widthAt } from '../../../sim/corridor';
 import { sampleTrack } from '../../../sim/track';
@@ -23,8 +25,10 @@ export const speedway: CourseTheme = {
     barrier: 0xb5b7bc, motionBarrier: speedwayPalette.red,
     dust: 0xc8ccd0,
   },
+  sky: { preset: 'dusk' },
   fog: { color: speedwayPalette.sky, near: 240, far: 950 },
   lighting: {
+    exposure: 1.12, environmentIntensity: 0.51,
     hemisphere: { sky: 0xffd5ba, ground: 0x586354, intensity: 1.8 },
     sun: { color: 0xffba83, intensity: 2.1, position: [-100, 55, 80], offset: [-85, 45, 65] },
   },
@@ -33,7 +37,10 @@ export const speedway: CourseTheme = {
   budget: { trees: 24, rocks: 64, flowers: 16 },
   atmosphere: { kind: 'wind', color: 0xffffff, secondaryColor: 0xffe699, count: 100, size: 0.36, fallSpeed: 0.2, driftSpeed: 5.5, opacity: 0.42 },
   buildProps,
-  buildLandmarks() {},
+  buildLandmarks(track, scene) {
+    anchors(track, scene, 'pit-wall', kit.pitWall(), [48, track.length * 0.5], -1, 2, 1,
+      kit.finish(0xffffff, 0.39, 0.38));
+  },
 };
 
 /** Reserve the whole prop, including its roof, against every part of the oval. */
@@ -48,14 +55,12 @@ function clearsRoad(track: Track, x: number, z: number, radius: number): boolean
 }
 
 function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): void {
-  const mast = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.3, 0.65, 18, 6),
-    material(speedwayPalette.steel), budget.trees);
-  const lamps = new THREE.InstancedMesh(new THREE.BoxGeometry(9, 2, 1.2),
-    new THREE.MeshLambertMaterial({ color: speedwayPalette.lamp, emissive: speedwayPalette.lamp,
+  const mast = new THREE.InstancedMesh(kit.floodMast(18), kit.finish(0xffffff, 0.35, 0.6), budget.trees);
+  const lamps = new THREE.InstancedMesh(kit.floodArray(),
+    new THREE.MeshStandardMaterial({ color: speedwayPalette.lamp, emissive: speedwayPalette.lamp,
       emissiveIntensity: 1.3, flatShading: true }), budget.trees);
-  const stands = new THREE.InstancedMesh(new THREE.BoxGeometry(5, 2, 50), material(0xffffff), budget.rocks);
-  const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(28, 0.8, 52),
-    material(0xc0c2c8), budget.flowers);
+  const stands = new THREE.InstancedMesh(kit.bleachers(), kit.finish(), budget.rocks);
+  const roofs = new THREE.InstancedMesh(kit.canopy(28, 52), kit.finish(0xc0c2c8, 0.4, 0.48), budget.flowers);
   const supports = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 12, 0.5),
     material(speedwayPalette.steel), budget.flowers * 2);
   mast.name = 'speedway:light-towers'; lamps.name = 'speedway:floodlights';

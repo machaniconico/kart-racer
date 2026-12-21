@@ -5,13 +5,29 @@ const BOX_XZ = 64;
 const BOX_Y = 26;
 const HALF_XZ = BOX_XZ / 2;
 
+export function softParticleMap(): THREE.DataTexture {
+  const size = 32;
+  const pixels = new Uint8Array(size * size * 4).fill(255);
+  const center = (size - 1) / 2;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const radius = Math.hypot(x - center, y - center) / center;
+      pixels[(y * size + x) * 4 + 3] = Math.round(255 * (1 - THREE.MathUtils.smoothstep(radius, 0, 1)));
+    }
+  }
+  const map = new THREE.DataTexture(pixels, size, size, THREE.RGBAFormat);
+  map.minFilter = map.magFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
+
 function wrap(value: number, span: number): number {
   const r = value % span;
   return r < 0 ? r + span : r;
 }
 
 /** Deterministic PRNG (Mulberry32) so particle layouts stay reproducible. */
-function mulberry32(seed: number): () => number {
+export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) | 0;
@@ -29,6 +45,7 @@ export class AtmosphereSystem {
   readonly points: THREE.Points;
   private readonly geometry: THREE.BufferGeometry;
   private readonly material: THREE.PointsMaterial;
+  private readonly map = softParticleMap();
   private readonly base: Float32Array;
   private readonly phase: Float32Array;
   private readonly positions: Float32Array;
@@ -60,7 +77,10 @@ export class AtmosphereSystem {
     this.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     this.material = new THREE.PointsMaterial({
       size: spec.size,
+      map: this.map,
+      alphaTest: 0.02,
       vertexColors: true,
+      toneMapped: false,
       transparent: true,
       opacity: spec.opacity,
       depthWrite: false,
@@ -101,5 +121,6 @@ export class AtmosphereSystem {
     this.points.removeFromParent();
     this.geometry.dispose();
     this.material.dispose();
+    this.map.dispose();
   }
 }

@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import type { RaceEvent } from '../sim/types';
 
-const STORM_FLASH = Object.freeze({ color: '#c1e7ff', intensity: 0.42 });
-const HIT_FLASH = Object.freeze({ color: '#ff6545', intensity: 0.3 });
-const AURA_FLASH = Object.freeze({ color: '#ff5ce6', intensity: 0.24 });
-const CYAN_FLASH = Object.freeze({ color: '#65e5ff', intensity: 0.22 });
-const GOLD_FLASH = Object.freeze({ color: '#ffd65c', intensity: 0.18 });
-const BLOCK_FLASH = Object.freeze({ color: '#4dffb8', intensity: 0.16 });
-const USE_FLASH = Object.freeze({ color: '#ffe45e', intensity: 0.16 });
+const STORM_FLASH = Object.freeze({ color: '#c1e7ff', intensity: 0.46 });
+const HIT_FLASH = Object.freeze({ color: '#ff6545', intensity: 0.34 });
+const AURA_FLASH = Object.freeze({ color: '#ff5ce6', intensity: 0.28 });
+const CYAN_FLASH = Object.freeze({ color: '#65e5ff', intensity: 0.25 });
+const GOLD_FLASH = Object.freeze({ color: '#ffd65c', intensity: 0.21 });
+const BLOCK_FLASH = Object.freeze({ color: '#4dffb8', intensity: 0.19 });
+const USE_FLASH = Object.freeze({ color: '#ffe45e', intensity: 0.19 });
 
 /**
  * HUD priority is independent of event order: storm > hit > aura_start > block > strong boost > use.
@@ -39,7 +39,7 @@ export function itemScreenFlash(events: readonly RaceEvent[], localKartId: numbe
   return use ? USE_FLASH : null;
 }
 
-export type BurstKind = 'use' | 'boost' | 'hit' | 'explosion' | 'zap' | 'shield';
+export type BurstKind = 'use' | 'boost' | 'hit' | 'explosion' | 'zap' | 'shield' | 'trick' | 'landing';
 
 interface BurstSlot {
   x: number; y: number; z: number;
@@ -49,10 +49,15 @@ interface BurstSlot {
 
 type DrawBurst = (slot: BurstSlot, progress: number, motion: number, matrix: THREE.Matrix4) => number;
 
-function glowMaterial(): THREE.MeshBasicMaterial {
+function burstMaterial(blending: THREE.Blending): THREE.MeshBasicMaterial {
   const material = new THREE.MeshBasicMaterial({
-    blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false,
+    blending, transparent: true, depthWrite: false, toneMapped: false,
   });
+  enableInstanceOpacity(material);
+  return material;
+}
+
+export function enableInstanceOpacity(material: THREE.MeshBasicMaterial) {
   // A separate alpha attribute lets overlapping bursts fade independently without extra draws.
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = 'attribute float instanceOpacity;\nvarying float vInstanceOpacity;\n' + shader.vertexShader.replace(
@@ -62,7 +67,6 @@ function glowMaterial(): THREE.MeshBasicMaterial {
       '#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vInstanceOpacity;',
     );
   };
-  return material;
 }
 
 class BurstPool {
@@ -127,7 +131,7 @@ class BurstPool {
   }
 
   private write(index: number, slot: BurstSlot, progress: number, motion: number): void {
-    this.alpha.setX(index, this.draw(slot, progress, motion, this.matrix));
+    this.alpha.setX(index, motion * this.draw(slot, progress, motion, this.matrix));
     this.mesh.setMatrixAt(index, this.matrix);
     this.mesh.setColorAt(index, this.tint.setHex(slot.color));
   }
@@ -140,26 +144,29 @@ class BurstPool {
 }
 
 const drawRing: DrawBurst = (slot, t, motion, matrix) => {
-  const radius = (0.6 + (1 - (1 - t) ** 3) * slot.radius) * motion;
+  const radius = (0.38 + slot.radius * (1.045 - (1 - t) ** 3)) * motion;
   matrix.makeScale(radius, 1, radius).setPosition(slot.x, slot.y, slot.z);
-  return (1 - t) ** 2;
+  return 0.14 * (1 - t) ** 2;
 };
 
 const drawCore: DrawBurst = (slot, t, motion, matrix) => {
-  const radius = (0.35 + Math.sin(t * Math.PI * 0.85) * slot.radius) * motion;
+  // A barrier starts around the whole kart and holds its shape as the glow fades.
+  const radius = (slot.vx > 0 ? slot.vx + (slot.radius - slot.vx) * (1 - (1 - t) ** 4)
+    : 0.26 + Math.sin(t * Math.PI * 0.85) * slot.radius) * motion;
   matrix.makeScale(radius, radius, radius).setPosition(slot.x, slot.y, slot.z);
-  return 0.95 * (1 - t) ** 2;
+  return 0.11 * (1 - t) ** 2;
 };
 
 const drawSpark: DrawBurst = (slot, t, motion, matrix) => {
-  const age = slot.age;
+  // Let the cloud open up before its overlapping sparks reach peak brightness.
+  const age = slot.age + 0.055;
   const scale = slot.radius * (1 - t * 0.72) * motion;
-  matrix.makeScale(scale, scale * 1.35, scale).setPosition(
+  matrix.makeScale(scale, scale * 1.6, scale).setPosition(
     slot.x + slot.vx * age * motion,
     slot.y + (slot.vy - 9 * age) * age * motion,
     slot.z + slot.vz * age * motion,
   );
-  return 1 - t;
+  return 0.68 * THREE.MathUtils.smoothstep(t, 0, 0.12) * (1 - t);
 };
 
 // Reused scratch objects keep per-frame column composition allocation-free.
@@ -168,130 +175,146 @@ const columnQuaternion = new THREE.Quaternion();
 const columnPosition = new THREE.Vector3();
 const columnScale = new THREE.Vector3();
 
-/** Columns store height in `radius`, yaw in `vx` and base thickness in `vy`. */
+/** Columns store height in `radius`, yaw in `vx`, base thickness in `vy` and spread in `vz`. */
 const drawColumn: DrawBurst = (slot, t, motion, matrix) => {
   const height = slot.radius * motion;
-  const width = slot.vy * (1 - 0.75 * t) * motion;
+  const width = slot.vy * (1 - 0.45 * t) * motion;
   columnQuaternion.setFromAxisAngle(UP, slot.vx);
-  matrix.compose(columnPosition.set(slot.x, slot.y + height / 2, slot.z), columnQuaternion, columnScale.set(width, height, width));
-  return (1 - t) ** 2;
+  const spread = slot.vz * motion;
+  columnPosition.set(slot.x + Math.cos(slot.vx) * spread, slot.y + height / 2, slot.z - Math.sin(slot.vx) * spread);
+  matrix.compose(columnPosition, columnQuaternion, columnScale.set(width, height, width));
+  return 0.96 * (1 - t * t);
 };
 
-/** Blend toward white for the hot highlight layered over each tinted layer. */
-const whiten = (color: number, amount = 0.72): number => {
-  const mix = (shift: number) => {
-    const channel = (color >> shift) & 255;
-    return Math.round(channel + (255 - channel) * amount);
-  };
-  return (mix(16) << 16) | (mix(8) << 8) | mix(0);
+// A unit cone starts at its base. Direction is precomputed once per ray.
+const direction = new THREE.Vector3();
+const drawSpike: DrawBurst = (slot, t, motion, matrix) => {
+  const pillar = slot.vy === 1;
+  const length = slot.radius * motion * (pillar ? 1 + t * 0.35 : 0.45 + Math.sin(t * Math.PI * 0.75));
+  const width = (pillar ? 0.32 : 0.13) * (1 - t * t) * motion;
+  const spread = pillar ? 0 : 2.6 + t * motion;
+  columnQuaternion.setFromUnitVectors(UP, direction.set(slot.vx, slot.vy, slot.vz));
+  columnPosition.set(slot.x + direction.x * spread, slot.y + direction.y * spread, slot.z + direction.z * spread);
+  matrix.compose(columnPosition, columnQuaternion, columnScale.set(width, length, width));
+  return pillar ? 0.18 * (1 - t) ** 2 : 0.9 * Math.min(1, t * 10) * (1 - t * t);
 };
+
+function hotChannel(value: number, amount: number): number {
+  const channel = value & 255;
+  return Math.round(channel + (255 - channel) * amount);
+}
+
+const whiten = (color: number, amount: number): number =>
+  (hotChannel(color >> 16, amount) << 16) | (hotChannel(color >> 8, amount) << 8) | hotChannel(color, amount);
+
+// Compress each half-circle toward its lateral axis to clear the chase camera's sightline.
+function fanAngle(angle: number, heading: number, spread: number): number {
+  const axis = Math.round(angle / Math.PI) * Math.PI;
+  return axis + (angle - axis) * spread - heading;
+}
+
+// Size for four simultaneous effects on each of eight karts, even at maximum density.
+const OVERLAP = 32;
+const boltAngles = [0, 0.85, 2.55, 3.75, 5.45];
+const styles = {
+  trick:     { tint: 0xffea38, radius: 3.8, life: 0.44, core: 0.65, count: 22, speed: 6, rays: 12 },
+  landing:   { tint: 0xffde9d, radius: 2.6, life: 0.22, core: 0.38, count: 12, speed: 4, rays: 6 },
+  explosion: { tint: 0xff5824, radius: 10, life: 0.62, core: 4.2, count: 56, speed: 18, rays: 16 },
+  zap:       { tint: 0x00dcff, radius: 7, life: 0.47, core: 2.6, count: 44, speed: 14, rays: 14 },
+  boost:     { tint: 0xffad20, radius: 6.4, life: 0.46, core: 2.2, count: 38, speed: 17, rays: 12 },
+  shield:    { tint: 0x18ff92, radius: 6, life: 0.54, core: 2.9, count: 36, speed: 8, rays: 10 },
+  use:       { tint: 0xffe45e, radius: 6.5, life: 0.56, core: 2.3, count: 38, speed: 11, rays: 12 },
+  hit:       { tint: 0xff163f, radius: 5.4, life: 0.43, core: 2.5, count: 36, speed: 14, rays: 12 },
+} as const;
 
 /** Fixed-size world-space pools. Spawn/update only write preallocated slots and attributes. */
 export class ItemBurstSystem {
-  private readonly material = glowMaterial();
+  // Only diffuse light adds. Alpha-composite the sharp details so crossings retain their hues.
+  private readonly glow = burstMaterial(THREE.AdditiveBlending);
+  private readonly detail = burstMaterial(THREE.NormalBlending);
   private readonly rings: BurstPool;
   private readonly cores: BurstPool;
   private readonly sparks: BurstPool;
   private readonly columns: BurstPool;
+  private readonly spikes: BurstPool;
   private sparkPhase = 0;
   private reducedMotion = false;
   private disposed = false;
 
   /** Attach to an untransformed scene root; x/y/z are the effect's world-space origin. */
   constructor(parent: THREE.Object3D) {
-    this.rings = new BurstPool(parent, new THREE.RingGeometry(0.58, 1, 40).rotateX(-Math.PI / 2), this.material, 40, drawRing);
-    this.cores = new BurstPool(parent, new THREE.IcosahedronGeometry(1, 1), this.material, 24, drawCore);
-    this.sparks = new BurstPool(parent, new THREE.OctahedronGeometry(1), this.material, 256, drawSpark);
-    const lightning = new THREE.CylinderGeometry(0.19, 0.31, 1, 5, 6);
+    this.rings = new BurstPool(parent, new THREE.RingGeometry(0.58, 1, 40).rotateX(-Math.PI / 2), this.glow, 3 * OVERLAP, drawRing);
+    this.cores = new BurstPool(parent, new THREE.IcosahedronGeometry(1, 1), this.glow, 2 * OVERLAP, drawCore);
+    this.sparks = new BurstPool(parent, new THREE.OctahedronGeometry(1), this.detail, 56 * OVERLAP, drawSpark);
+    const lightning = new THREE.CylinderGeometry(0.14, 0.21, 1, 5, 6);
+    // Short reversals between long diagonals make a lightning silhouette at racing speed.
+    const levels = [0, 0.22, 0.27, 0.53, 0.58, 0.83, 1];
+    const bends = [0, 1.15, 0.25, 1.6, 0.55, 1.85, 1.2];
     const vertices = lightning.getAttribute('position');
     for (let i = 0; i < vertices.count; i++) {
-      // Offset each horizontal slice so the silhouette reads as a jagged bolt.
       const level = Math.round((vertices.getY(i) + 0.5) * 6);
-      if (level > 0 && level < 6) vertices.setX(i, vertices.getX(i) + (level % 2 ? 0.32 : -0.26));
+      vertices.setXY(i, vertices.getX(i) + bends[level], levels[level] - 0.5);
     }
-    this.columns = new BurstPool(parent, lightning, this.material, 36, drawColumn);
+    this.columns = new BurstPool(parent, lightning, this.detail, 5 * OVERLAP, drawColumn);
+    this.spikes = new BurstPool(parent, new THREE.ConeGeometry(1, 1, 4, 1, true).translate(0, 0.5, 0),
+      this.detail, 17 * OVERLAP, drawSpike);
   }
 
-  spawn(kind: BurstKind, x: number, y: number, z: number, color?: number): void {
-    if (this.disposed || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
+  /** Scale linear energy independently from the per-particle fade and tint. */
+  setHDR(enabled: boolean) {
+    this.glow.color.setScalar(enabled ? 3.6 : 1);
+    this.detail.color.setScalar(enabled ? 1.65 : 1);
+  }
+
+  spawn(kind: BurstKind, x: number, y: number, z: number, color?: number, heading = 0): void {
+    if (this.disposed || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(heading)) return;
     const motion = this.reducedMotion ? 0.48 : 1;
-    switch (kind) {
-      case 'explosion': {
-        const tint = color ?? 0xff773d;
-        const hot = whiten(tint);
-        this.rings.spawn(x, y + 0.08, z, tint, 0.55, 8.5, motion);
-        this.rings.spawn(x, y + 0.12, z, hot, 0.4, 5.4, motion);
-        this.cores.spawn(x, y, z, tint, 0.4, 3.6, motion);
-        this.cores.spawn(x, y, z, hot, 0.26, 2, motion);
-        this.scatter(x, y, z, tint, 40, 12.5, motion);
-        break;
+    const style = styles[kind];
+    const tint = color ?? style.tint;
+    const hot = whiten(tint, 0.2);
+    const blast = kind === 'explosion';
+    const zap = kind === 'zap';
+    const radialBurst = blast || kind === 'trick' || kind === 'landing';
+    const accent = blast ? 0xffb421 : zap ? 0xff18ce : whiten(tint, 0.08);
+    this.rings.spawn(x, y + 0.08, z, tint, style.life, style.radius, motion);
+    if (blast) this.rings.spawn(x, y + 0.14, z, accent, 0.51, 7, motion);
+    this.rings.spawn(x, y + 0.2, z, whiten(tint, 0.1), style.life * 0.75, style.radius * (blast ? 0.42 : 0.56), motion);
+    this.cores.spawn(x, y + (zap ? 0.55 : 0), z, tint, style.life * 0.78, style.core * 0.82, motion, kind === 'shield' ? 1.65 : 0);
+    if (blast) this.cores.spawn(x, y, z, hot, 0.29, 1.65, motion);
+
+    if (zap) {
+      for (let i = 0; i < boltAngles.length; i++) {
+        const yaw = boltAngles[i] - heading;
+        this.columns.spawn(x, y, z,
+          i % 2 ? accent : tint, 0.44 - i * 0.018, 18 - i, motion, -yaw, 1 - i * 0.06, i % 2 ? 2.7 : 3.2);
       }
-      case 'hit': {
-        const tint = color ?? 0xff543c;
-        this.rings.spawn(x, y, z, tint, 0.4, 4.4, motion);
-        this.rings.spawn(x, y + 0.05, z, whiten(tint), 0.3, 2.7, motion);
-        this.cores.spawn(x, y, z, tint, 0.3, 1.9, motion);
-        this.scatter(x, y, z, tint, 24, 9, motion);
-        break;
-      }
-      case 'zap': {
-        const tint = color ?? 0xc1e7ff;
-        const hot = whiten(tint, 0.85);
-        // Three thick bolts of different height/thickness, spread around the target and yawed apart.
-        this.column(x, y, z, tint, 0.4, 13, 0, 3.4, motion);
-        this.column(x + 1.15, y, z + 0.5, hot, 0.36, 12, 2.1, 2.7, motion);
-        this.column(x - 0.9, y, z - 0.85, tint, 0.38, 14, 4.2, 2.3, motion);
-        this.rings.spawn(x, y + 0.08, z, tint, 0.4, 5.6, motion);
-        this.rings.spawn(x, y + 0.12, z, hot, 0.3, 3.4, motion);
-        this.cores.spawn(x, y + 0.5, z, hot, 0.26, 1.6, motion);
-        this.scatter(x, y, z, tint, 24, 9.5, motion);
-        break;
-      }
-      case 'shield': {
-        const tint = color ?? 0x60ffb5;
-        this.rings.spawn(x, y, z, tint, 0.48, 5, motion);
-        this.rings.spawn(x, y + 0.05, z, whiten(tint), 0.36, 3.1, motion);
-        this.cores.spawn(x, y, z, tint, 0.38, 1.7, motion);
-        this.column(x, y - 0.7, z, tint, 0.5, 8, 0.6, 1.5, motion);
-        this.scatter(x, y, z, tint, 22, 6, motion);
-        break;
-      }
-      case 'boost': {
-        const tint = color ?? 0xffc641;
-        // Sonic-boom pair: a wide shock ring chased by a white-hot one, plus a flash at the exhaust.
-        this.rings.spawn(x, y, z, tint, 0.42, 5, motion);
-        this.rings.spawn(x, y + 0.05, z, whiten(tint), 0.32, 3, motion);
-        this.cores.spawn(x, y, z, whiten(tint, 0.55), 0.3, 1.7, motion);
-        this.scatter(x, y, z, tint, 28, 12, motion);
-        break;
-      }
-      case 'use': {
-        const tint = color ?? 0xffe45e;
-        this.rings.spawn(x, y, z, tint, 0.55, 5.6, motion);
-        this.rings.spawn(x, y + 0.05, z, whiten(tint), 0.4, 3.5, motion);
-        this.cores.spawn(x, y, z, whiten(tint, 0.5), 0.34, 2, motion);
-        this.column(x, y - 0.75, z, tint, 0.55, 9.5, 1.3, 1.7, motion);
-        this.scatter(x, y, z, tint, 28, 8, motion);
-        break;
-      }
+    } else if (blast || kind === 'shield' || kind === 'use') {
+      this.spikes.spawn(x, y - 0.7, z, blast ? accent : tint, style.life, blast ? 15 : kind === 'use' ? 13 : 10,
+        motion, 0, 1, 0);
     }
-  }
 
-  private column(x: number, y: number, z: number, color: number, duration: number, height: number, yaw: number,
-    thickness: number, motion: number): void {
-    this.columns.spawn(x, y, z, color, duration, height, motion, yaw, thickness, 0);
-  }
-
-  /** Large fast sparks (0.22-0.34) thrown in a golden-angle fan so overlapping bursts don't align. */
-  private scatter(x: number, y: number, z: number, color: number, count: number, speed: number, motion: number): void {
+    const { rays, count, speed } = style;
+    for (let i = 0; i < rays; i++) {
+      const angle = i * Math.PI * 2 / rays + this.sparkPhase;
+      const yaw = radialBurst ? angle : fanAngle(angle, heading, 0.5);
+      const rise = 0.06 + (i % 4) * 0.22;
+      const horizontal = Math.sqrt(1 - rise * rise);
+      this.spikes.spawn(x, y, z, i % 2 ? tint : hot, 0.24 + (i % 3) * 0.04,
+        style.radius * (i % 2 ? 0.5 : 0.34), motion, Math.cos(yaw) * horizontal, rise, Math.sin(yaw) * horizontal);
+    }
     const turn = Math.PI * 2;
     const phase = this.sparkPhase;
     this.sparkPhase = (phase + 2.399963) % turn;
     for (let i = 0; i < count; i++) {
       const angle = phase + i * turn / count;
       const radial = speed * (0.62 + (i % 5) * 0.095);
-      this.sparks.spawn(x, y, z, color, 0.46 + (i % 4) * 0.04, 0.22 + (i % 4) * 0.04, motion,
-        Math.cos(angle) * radial, 3.4 + (i % 6) * 0.62, Math.sin(angle) * radial);
+      // Keep the initial clearance even when reduced motion shortens the trajectory.
+      const yaw = radialBurst ? angle : fanAngle(angle, heading, 0.62);
+      const dx = Math.cos(yaw), dz = Math.sin(yaw);
+      const offset = 1.9 + (i % 5) * 0.24;
+      this.sparks.spawn(x + dx * offset, y, z + dz * offset, i % 3 === 0 ? hot : i % 3 === 1 ? accent : tint,
+        0.46 + (i % 4) * 0.04, 0.055 + (i % 4) * 0.015, motion,
+        dx * radial, 3.4 + (i % 7) * (zap || kind === 'shield' ? 1.65 : 0.95), dz * radial);
     }
   }
 
@@ -304,6 +327,7 @@ export class ItemBurstSystem {
     this.cores.update(dt, motion, durationScale);
     this.sparks.update(dt, motion, durationScale);
     this.columns.update(dt, motion, durationScale);
+    this.spikes.update(dt, motion, durationScale);
   }
 
   clear(): void {
@@ -311,6 +335,7 @@ export class ItemBurstSystem {
     this.cores.clear();
     this.sparks.clear();
     this.columns.clear();
+    this.spikes.clear();
     this.sparkPhase = 0;
   }
 
@@ -322,6 +347,8 @@ export class ItemBurstSystem {
     this.cores.dispose();
     this.sparks.dispose();
     this.columns.dispose();
-    this.material.dispose();
+    this.spikes.dispose();
+    this.glow.dispose();
+    this.detail.dispose();
   }
 }

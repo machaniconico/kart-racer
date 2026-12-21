@@ -1,5 +1,7 @@
+import * as kit from '../sceneryGeometry';
+import { anchors } from '../sceneryPlacement';
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { bakeGeometry } from '../../geometryBatch';
 import { projectToTrack, sampleTrack } from '../../../sim';
 import type { Track } from '../../../sim';
 import { widthAt } from '../../../sim/corridor';
@@ -8,8 +10,9 @@ import type { CourseTheme } from '../buildCourse';
 import { material, place, terrainHeight } from '../buildCourse';
 
 export const canyon: CourseTheme = {
+  sky: { preset: 'day' },
   colors: {
-    sky: 0xf4ce98, skyTop: 0x71becf, skyBottom: 0xffdfae,
+    sky: 0xf4ce98, skyTop: 0x43a8cc, skyBottom: 0xffdfae,
     ground: 0xdba95e, road: 0x805c47, shoulder: 0xc68a48, line: 0xffeac0,
     curb: [0xb44b2e, 0xffdda0], rail: 0xefcf99, post: 0x73402d, dash: 0xc9a37a,
     gate: 0x783e2d, bannerBackground: '#783e2d', bannerText: '#fff0ca',
@@ -24,38 +27,22 @@ export const canyon: CourseTheme = {
     sun: { color: 0xffd8a0, intensity: 2.3, position: [70, 100, 40], offset: [55, 85, 35] },
   },
   signFractions: [0.18, 0.35, 0.70, 0.84],
-  // M5: double the props on the three-times-longer course; keep the remaining
-  // 60 triangles/metre + 30k allowance for ribbons, the deck and kart shadows.
-  budget: { trees: 192, rocks: 88, flowers: 120 },
+  budget: { trees: 92, rocks: 88, flowers: 120 },
   atmosphere: { kind: 'sand', color: 0xe6a572, secondaryColor: 0xc97b4b, count: 130, size: 0.48, fallSpeed: 0.7, driftSpeed: 2.8, opacity: 0.55 },
   buildProps,
   buildLandmarks,
 };
 
-function cactusGeometry(): THREE.BufferGeometry {
-  const stem = () => new THREE.CylinderGeometry(0.34, 0.43, 1, 6);
-  const parts = [
-    stem().scale(1.25, 5, 1.25).translate(0, 2.5, 0),
-    stem().scale(0.9, 1.5, 0.9).rotateZ(Math.PI / 2).translate(-0.85, 2.1, 0),
-    stem().scale(0.9, 2.4, 0.9).translate(-1.6, 3.1, 0),
-    stem().scale(0.8, 1.3, 0.8).rotateZ(Math.PI / 2).translate(0.8, 2.9, 0),
-    stem().scale(0.8, 1.7, 0.8).translate(1.45, 3.6, 0),
-  ];
-  const geometry = mergeGeometries(parts)!;
-  parts.forEach(part => part.dispose());
-  return geometry;
-}
-
 function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): void {
   let seed = 713;
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
   const transform = new THREE.Object3D();
-  const cacti = new THREE.InstancedMesh(cactusGeometry(), material(0x42745a), budget.trees);
-  const pillars = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.72, 1, 1, 7), material(0xb75f37), budget.rocks);
-  const pillarCaps = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.85, 0.78, 1, 7), material(0xe8b46d), budget.rocks);
-  const stones = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), material(0xb87d4e), budget.flowers);
-  const mesas = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.72, 1, 1, 6), material(0xb4744e), 16);
-  const mesaCaps = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.72, 0.82, 1, 6), material(0xdba271), 16);
+  const cacti = new THREE.InstancedMesh(bakeGeometry([kit.cactus(false),kit.cactus(true)]), kit.finish(0x599574), budget.trees);
+  const pillars = new THREE.InstancedMesh(kit.mesa(), kit.finish(0xb75f37), budget.rocks);
+  const pillarCaps = new THREE.InstancedMesh(kit.cap(), kit.finish(0xe8b46d), budget.rocks);
+  const stones = new THREE.InstancedMesh(kit.boulder(), kit.finish(0xb87d4e), budget.flowers);
+  const mesas = new THREE.InstancedMesh(kit.mesa(), kit.finish(0xb4744e), 16);
+  const mesaCaps = new THREE.InstancedMesh(kit.cap(), kit.finish(0xdba271), 16);
 
   // Check every branch in XZ: the nearest projection alone can hide an upper
   // deck behind a narrower lower road. Clearance includes each prop's radius.
@@ -149,6 +136,9 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
 }
 
 function buildLandmarks(track: Track, scene: THREE.Group): void {
+  anchors(track, scene, 'canyon:natural-arch', kit.arch(true), [112,track.length*0.58], -1, 8, 2.1, kit.finish(0xe59863));
+  anchors(track, scene, 'canyon:fins', kit.mesa().scale(3,18,11).translate(0,8,0),
+    [66,88,track.length*0.4,track.length*0.72], 1, 4, 1, kit.finish(0xcd7647));
   const jumps = track.def.surfaces.filter(zone => zone.kind === 'jump');
   if (jumps.length === 0) return;
   // The leading edge is exactly zone.from, where the simulation launches.

@@ -1,15 +1,18 @@
+import * as kit from '../sceneryGeometry';
+import { anchors } from '../sceneryPlacement';
 import * as THREE from 'three';
 import { projectToTrack, sampleTrack } from '../../../sim';
 import type { Track } from '../../../sim';
 import { widthAt } from '../../../sim/corridor';
 import { SUMMIT_RIDGE } from '../../../sim/tracks/summit';
 import type { SceneryBudget } from '../CourseTheme';
-import { material, terrainHeight } from '../buildCourse';
+import { terrainHeight } from '../buildCourse';
 import type { CourseTheme } from '../buildCourse';
 
 export const summit: CourseTheme = {
+  sky: { preset: 'day' },
   colors: {
-    sky: 0xd8e9e8, skyTop: 0x6baebf, skyBottom: 0xf2e5d5,
+    sky: 0xd8e9e8, skyTop: 0x4695c0, skyBottom: 0xf2e5d5,
     ground: 0x7d9390, road: 0x485761, shoulder: 0x99a8ac, line: 0xfff5de,
     curb: [0xe28b46, 0xf4f0e5], rail: 0xdbe4e3, post: 0x495e66, dash: 0xb3c3c8,
     gate: 0xa64f27, bannerBackground: '#a64f27', bannerText: '#ffffff',
@@ -33,9 +36,9 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
   let seed = 1104;
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
   const transform = new THREE.Object3D();
-  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.25, 0.38, 2, 5), material(0x65706c), budget.trees);
-  const crowns = new THREE.InstancedMesh(new THREE.ConeGeometry(2.3, 6, 5), material(0x376b67), budget.trees);
-  const rocks = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), material(0x9daaad), budget.rocks);
+  const trunks = new THREE.InstancedMesh(kit.trunk(2.8).translate(0,-1,0), kit.finish(0x615147), budget.trees);
+  const crowns = new THREE.InstancedMesh(kit.conifer(true), kit.finish(0xd8edea), budget.trees);
+  const rocks = new THREE.InstancedMesh(kit.boulder(), kit.finish(0x9daaad), budget.rocks);
   const minX = Math.min(...track.samples.map(p => p.x)) - 65;
   const maxX = Math.max(...track.samples.map(p => p.x)) + 65;
   const minZ = Math.min(...track.samples.map(p => p.z)) - 100;
@@ -121,28 +124,41 @@ function exposeRidge(track: Track, scene: THREE.Group): void {
 function buildLandmarks(track: Track, scene: THREE.Group): void {
   // buildScenery also supports a standalone scenery group without road meshes.
   if (scene.getObjectByName('road')) exposeRidge(track, scene);
+  // The bank drops over ten metres below the road at the high approach.
+  // Extend the buried foot and reference each marker to the shoulder height.
+  const guides = anchors(track, scene, 'summit:guides', kit.guide(16),
+    [50,65,80,SUMMIT_RIDGE.from-65,SUMMIT_RIDGE.from-50,SUMMIT_RIDGE.to+50], -1, 2.5);
+  const pose = new THREE.Matrix4();
+  for (let i = 0; i < guides.count; i++) {
+    guides.getMatrixAt(i, pose);
+    pose.elements[13] = projectToTrack(track, pose.elements[12], pose.elements[14]).height;
+    guides.setMatrixAt(i, pose);
+  }
   // Sheer rock faces carry the asphalt 100 m above the valley. The fall bands stay open.
   const positions: number[] = [], indices: number[] = [];
   for (const side of [-1, 1]) for (const d of [SUMMIT_RIDGE.from, SUMMIT_RIDGE.to]) {
     const p = sampleTrack(track, d);
-    for (const [offset, height] of [[3.55, p.y - 0.02], [3.55, 62], [25, -1.35]]) {
+    for (const [offset, height] of [[3.55, p.y - 0.02], [3.35, 94], [3.55, 91], [3.18, 82], [3.55, 80], [3.55, 62], [25, -1.35]]) {
       positions.push(p.x + p.nx * offset * side, height, p.z + p.nz * offset * side);
     }
   }
-  for (const base of [0, 6]) for (let tier = 0; tier < 2; tier++) {
+  for (const base of [0, 14]) for (let tier = 0; tier < 6; tier++) {
     const a = base + tier;
-    indices.push(a, a + 3, a + 1, a + 1, a + 3, a + 4);
+    indices.push(a, a + 7, a + 1, a + 1, a + 7, a + 8);
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setIndex(indices); geometry.computeVertexNormals();
-  const cliffMaterial = material(0x748184); cliffMaterial.side = THREE.DoubleSide;
+  const shades = [0xdce5e8,0x9ba5a7,0x585055,0x8d8784,0x504d54,0x656167,0x373338];
+  const colors = positions.map((_,i) => new THREE.Color(shades[Math.floor(i/3)%7]).toArray()[i%3]);
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors,3));
+  const cliffMaterial = kit.finish(); cliffMaterial.side = THREE.DoubleSide;
   const cliff = new THREE.Mesh(geometry, cliffMaterial);
   cliff.name = 'summit:ridge-cliffs'; cliff.receiveShadow = true;
   scene.add(cliff);
 
-  const peaks = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 5), material(0x819397), 18);
-  const caps = new THREE.InstancedMesh(new THREE.ConeGeometry(0.34, 0.34, 5), material(0xf0f2eb), peaks.count);
+  const peaks = new THREE.InstancedMesh(kit.mountain(), kit.finish(0x819397), 18);
+  const caps = new THREE.InstancedMesh(kit.mountain(true), kit.finish(0xf0f2eb), peaks.count);
   const minX = Math.min(...track.samples.map(p => p.x)), maxX = Math.max(...track.samples.map(p => p.x));
   const minZ = Math.min(...track.samples.map(p => p.z)), maxZ = Math.max(...track.samples.map(p => p.z));
   const transform = new THREE.Object3D();
@@ -153,8 +169,7 @@ function buildLandmarks(track: Track, scene: THREE.Group): void {
     transform.rotation.set(0, i * 0.73, 0);
     transform.scale.set(65 + i * 11 % 30, height, 60 + i * 17 % 35);
     transform.updateMatrix(); peaks.setMatrixAt(i, transform.matrix);
-    transform.position.y = height * (1 - 0.34 / 2) - 3 + 0.03;
-    transform.updateMatrix(); caps.setMatrixAt(i, transform.matrix);
+    caps.setMatrixAt(i, transform.matrix);
   }
   peaks.name = 'summit:peaks'; caps.name = 'summit:snowcaps';
   scene.add(peaks, caps);

@@ -1,5 +1,7 @@
+import { CourseMaterials } from '../courseMaterials';
+import * as kit from '../sceneryGeometry';
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { bakeGeometry, tint } from '../../geometryBatch';
 import { projectToTrack, sampleTrack } from '../../../sim';
 import type { Track } from '../../../sim';
 import { SKYLINE_TUBE } from '../../../sim/tracks/skyline';
@@ -11,6 +13,7 @@ export const skylinePalette = {
 } as const;
 
 export const skyline: CourseTheme = {
+  terrain: 'suspended',
   colors: {
     sky: skylinePalette.sky, skyTop: 0x72b5ed, skyBottom: 0xf0f6ff,
     ground: skylinePalette.fog, road: 0x53667d, deck: skylinePalette.deck,
@@ -23,8 +26,10 @@ export const skyline: CourseTheme = {
     barrier: 0x849eb7, motionBarrier: skylinePalette.glass, motionSpin: skylinePalette.accent,
     dust: 0xaeb8c4,
   },
+  sky: { preset: 'day' },
   fog: { color: skylinePalette.fog, near: 300, far: 1000 },
   lighting: {
+    exposure: 1.02, environmentIntensity: 0.48,
     hemisphere: { sky: 0xf1f8ff, ground: 0x8daacb, intensity: 2.1 },
     sun: { color: 0xfff7e7, intensity: 2.3, position: [70, 100, 40], offset: [55, 85, 35] },
   },
@@ -36,13 +41,17 @@ export const skyline: CourseTheme = {
   buildLandmarks,
 };
 
-function buildProps(track: Track, scene: THREE.Group, budget: CourseTheme['budget']): void {
+function buildProps(track: Track, scene: THREE.Group, budget: CourseTheme['budget'], materials = new CourseMaterials()): void {
   const geometry = new THREE.BoxGeometry(1, 1, 1);
-  const towers = new THREE.InstancedMesh(geometry, material(0xb7cce2), budget.trees);
-  const antennae = new THREE.InstancedMesh(geometry, material(skylinePalette.accent), budget.trees);
+  const glass = materials.get('facade', 0x92ceff, THREE.FrontSide, true).clone();
+  glass.emissiveIntensity = 0.24;
+  const tower = kit.cityBlocks(scene, budget.trees, ['trunks','skyline:frames','skyline:antennae'], [
+    glass, materials.get('metal', 0xe5f2ff, THREE.FrontSide, true),
+    new THREE.MeshStandardMaterial({ color: skylinePalette.accent, emissive: skylinePalette.accent, emissiveIntensity: 1.6 }),
+  ], true);
   const platforms = new THREE.InstancedMesh(geometry, material(skylinePalette.deck), budget.rocks);
-  const units = new THREE.InstancedMesh(geometry, material(0xe5f2ff), budget.rocks);
-  const clouds = new THREE.InstancedMesh(geometry, material(0xf4f8ff), budget.flowers);
+  const units = new THREE.InstancedMesh(kit.ashlar(), kit.finish(0xe5f2ff, 0.38, 0.52), budget.rocks);
+  const clouds = new THREE.InstancedMesh(kit.crown().scale(0.18, 0.9, 0.18), kit.finish(0xf4f8ff), budget.flowers);
   const transform = new THREE.Object3D();
   const widest = Math.max(track.def.wallHalfWidth, ...(track.def.widthKeys ?? []).map(key => key.wallHalfWidth));
   // Height-free projection keeps the complete prop footprint clear of both crossing levels.
@@ -61,41 +70,32 @@ function buildProps(track: Track, scene: THREE.Group, budget: CourseTheme['budge
     transform.updateMatrix();
     mesh.setMatrixAt(i, transform.matrix);
   };
-  for (let i = 0; i < towers.count; i++) {
-    const p = locations[Math.floor(i * locations.length / towers.count)]!;
+  for (let i = 0; i < budget.trees; i++) {
+    const p = locations[Math.floor(i * locations.length / budget.trees)]!;
     const height = 28 + i % 7 * 6;
-    set(towers, i, p.x, p.y - 18 + height / 2, p.z, 7 + i % 3 * 2, height, 9);
-    set(antennae, i, p.x, p.y - 18 + height + 4, p.z, 0.45, 8, 0.45);
+    transform.position.set(p.x, p.y - 18 + height / 2, p.z);
+    transform.scale.set(7 + i % 3 * 2, height, 9);
+    transform.updateMatrix();
+    tower(i, transform.matrix, i % 5 ? 0xb1daff : 0xffe4c2);
   }
   for (let i = 0; i < platforms.count; i++) {
     const p = locations[Math.floor((i + 0.5) * locations.length / platforms.count)]!;
-    set(platforms, i, p.x, p.y - 8, p.z, 20, 1.2, 16);
+    // Service roofs are independent buildings, including those between towers.
+    const roof = p.y - 7.4, bottom = -130;
+    set(platforms, i, p.x, (roof + bottom) / 2, p.z, 20, roof - bottom, 16);
     set(units, i, p.x + 4, p.y - 5.5, p.z, 4, 3.8, 4);
   }
   for (let i = 0; i < clouds.count; i++) {
     const p = locations[Math.floor(i * locations.length / clouds.count)]!;
     set(clouds, i, p.x, -24 - i % 5 * 5, p.z, 35 + i % 4 * 7, 1.5, 22 + i % 3 * 6);
   }
-  towers.name = 'trunks';
-  antennae.name = 'skyline:antennae';
   platforms.name = 'rocks';
   units.name = 'skyline:air-conditioning';
   clouds.name = 'flowers';
-  scene.add(towers, antennae, platforms, units, clouds);
+  scene.add(platforms, units, clouds);
 }
 
 function buildLandmarks(track: Track, scene: THREE.Group): void {
-  // The shared renderer builds terrain before invoking the theme. Remove its
-  // owned ground and pit-floor meshes so these suspended roads overlook open air.
-  for (const child of [...scene.children]) {
-    if (!(child instanceof THREE.Mesh)) continue;
-    const groundPlane = child.geometry instanceof THREE.PlaneGeometry
-      && child.geometry.parameters.width === 1800 && child.geometry.parameters.height === 1800;
-    if (!groundPlane && !['ground:-1', 'ground:1', 'surface:pit'].includes(child.name)) continue;
-    child.removeFromParent();
-    child.geometry.dispose();
-    for (const mat of Array.isArray(child.material) ? child.material : [child.material]) mat.dispose();
-  }
   // Edge paint must stop before a missing platform. Remove the complete
   // touching triangle, including triangles straddling either lip of the gap.
   for (const side of [-1, 1]) {
@@ -125,10 +125,19 @@ function buildLandmarks(track: Track, scene: THREE.Group): void {
     transform.position.set(p.x, p.y + 2, p.z);
     transform.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(p.tx, 0, p.tz));
     transform.updateMatrix();
-    parts.push(new THREE.TorusGeometry(track.def.wallHalfWidth + 1, 0.22, 4, 24).applyMatrix4(transform.matrix));
+    const radius = track.def.wallHalfWidth + 1;
+    const rim = new THREE.TorusGeometry(radius, i === 0 ? 0.42 : 0.22, 5, 32);
+    parts.push(tint(rim.applyMatrix4(transform.matrix), i % 3 ? skylinePalette.glass : 0xffffff));
+    for (let j = 0; j < 8; j++) {
+      const fin = new THREE.BoxGeometry(0.72, 1.7, 2.1).translate(radius, 0, 0).rotateZ(j * Math.PI / 4);
+      parts.push(tint(fin.applyMatrix4(transform.matrix), j % 2 ? 0x355484 : skylinePalette.accent));
+    }
   }
-  const tube = new THREE.Mesh(mergeGeometries(parts)!, material(skylinePalette.glass));
-  parts.forEach(part => part.dispose());
+  const tube = new THREE.Mesh(bakeGeometry(parts), kit.finish());
+  tube.material.roughness = 0.23;
+  tube.material.metalness = 0.47;
+  tube.material.emissive.setHex(skylinePalette.glass);
+  tube.material.emissiveIntensity = 0.27;
   tube.name = 'skyline:boost-tube';
   scene.add(tube);
 }

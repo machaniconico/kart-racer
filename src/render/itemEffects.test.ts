@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import * as THREE from 'three';
 import type { RaceEvent } from '../sim';
 import { ItemBurstSystem } from './itemBurst';
-import { BOLT_TRAIL_COUNT, projectileTrailColor } from './itemVisuals';
+import { BOLT_TRAIL_COUNT, projectileTrailColor, type KartEffectVisuals } from './itemVisuals';
 import type { KartModelParts } from './kartModel';
 import { createRace } from '../sim';
 import { GameRenderer } from './GameRenderer';
@@ -27,6 +27,33 @@ const renderers: GameRenderer[] = [];
 afterEach(() => { renderers.splice(0).forEach(r => r.dispose()); vi.restoreAllMocks(); });
 
 describe('item effect rendering', () => {
+  it('pulses the crystal cores and releases only scene-owned materials on teardown', () => {
+    const state = createRace(7);
+    const r = new GameRenderer(canvas, state, 0, { webgl: fakeWebGL() });
+    const view = r as unknown as {
+      boxCubes: THREE.InstancedMesh<THREE.BoxGeometry, THREE.MeshPhysicalMaterial>;
+      boxCores: THREE.InstancedMesh<THREE.IcosahedronGeometry, THREE.MeshStandardMaterial>;
+      boxRings: THREE.InstancedMesh<THREE.TorusGeometry, THREE.MeshStandardMaterial>;
+      kartVisuals: { effects: KartEffectVisuals }[];
+    };
+    const { boxCubes, boxCores, boxRings, kartVisuals } = view;
+    const { ring, tiltRing, orbit, flame, flameCore } = kartVisuals[0].effects;
+    const shared = [ring.material, tiltRing.material, orbit[0].material as THREE.Material, ring.geometry];
+    const owned = [boxCubes.material, boxCores.material, boxRings.material, flame.material, flameCore.material];
+    const releases = [...shared, ...owned].map(resource => vi.spyOn(resource, 'dispose'));
+    try {
+      expect(boxCubes.material.transparent).toBe(true);
+      expect(boxCubes.material.iridescence).toBeGreaterThan(0);
+      expect(boxRings.material.metalness).toBeGreaterThan(0.5);
+      const initial = boxCores.material.emissiveIntensity;
+      r.update(state, captureRenderSnapshot(state), 1, 0.125, 'race');
+      expect(boxCores.material.emissiveIntensity).toBeGreaterThan(initial);
+    } finally {
+      r.disposeScene();
+    }
+    expect(releases.map(spy => spy.mock.calls.length)).toEqual([0, 0, 0, 0, 1, 1, 1, 1, 1]);
+  });
+
   it('uses one trail mesh with the three projectile tints', () => {
     const state = createRace(7);
     const r = new GameRenderer(canvas, state, 0, { webgl: fakeWebGL() });
@@ -40,7 +67,7 @@ describe('item effect rendering', () => {
     const color = new THREE.Color();
     expect(kinds.slice(0, 3).map((_, index) => {
       trail.getColorAt(index * BOLT_TRAIL_COUNT, color);
-      return color.getHex();
+      return color.multiplyScalar(1 / 1.65).getHex();
     })).toEqual(kinds.slice(0, 3).map(projectileTrailColor));
   });
 
@@ -73,13 +100,13 @@ describe('item effect rendering', () => {
     ]);
   });
 
-  it('draws a larger, glowing projectile trail with six sparks per projectile', () => {
+  it('draws a larger, glowing projectile trail with eight sparks per projectile', () => {
     const state = createRace(7);
     const r = new GameRenderer(canvas, state, 0, { webgl: fakeWebGL() });
     renderers.push(r);
     const trail = (r as unknown as { boltTrail: THREE.InstancedMesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial> }).boltTrail;
-    expect(BOLT_TRAIL_COUNT).toBe(6);
-    expect(trail.geometry.parameters.radius).toBeGreaterThanOrEqual(0.2);
+    expect(BOLT_TRAIL_COUNT).toBe(8);
+    expect(trail.geometry.parameters.radius).toBeGreaterThanOrEqual(0.29);
     expect(trail.material.blending).toBe(THREE.AdditiveBlending);
     expect(trail.material.toneMapped).toBe(false);
     expect(trail.instanceMatrix.count).toBeGreaterThanOrEqual(BOLT_TRAIL_COUNT * 16);
@@ -191,4 +218,28 @@ describe('item effect rendering', () => {
     other.update(state, captureRenderSnapshot(state), 1, 1 / 60, 'lobby');
     expect(otherWarmups).toEqual([6]);
   });
+});
+
+it('emits trick and landing once per transition and suppresses respawn landings', () => {
+  const state = createRace(7);
+  state.phase = 'racing';
+  const r = new GameRenderer(canvas, state, 0, { webgl: fakeWebGL() });
+  renderers.push(r);
+  const spawn = vi.spyOn(ItemBurstSystem.prototype, 'spawn');
+  const input = state.karts[0];
+  const frame = (cuts = new Set<number>()) => r.update(state, captureRenderSnapshot(state), 1, 1 / 60, 'race', cuts);
+  frame();
+  input.airTime = 0.35;
+  input.trickAnimTime = 0.3;
+  frame();
+  frame();
+  input.airTime = input.trickAnimTime = 0;
+  frame();
+  frame();
+  expect(r['trauma']).toBeGreaterThan(0);
+  input.airTime = 0.35;
+  frame();
+  input.airTime = 0;
+  frame(new Set([0]));
+  expect(spawn.mock.calls.map(([kind]) => kind)).toEqual(['trick', 'landing']);
 });

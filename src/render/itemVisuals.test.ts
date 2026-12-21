@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { createRace } from '../sim/race';
-import { attachKartEffects, BOLT_TRAIL_COUNT, boxCoreRadius, createBoxAnim, createEntityMesh, createWarmupMeshes, entityPose, boltTrailSpark, createHitTracker, hitElapsed, hitSquash, projectileTrailColor, projectileTrailSpark, stepBoxAnim, updateKartEffects } from './itemVisuals';
+import { attachKartEffects, KartPlasmaBatches, BOLT_TRAIL_COUNT, boxCoreRadius, createBoxAnim, createEntityMesh, createWarmupMeshes, entityPose, boltTrailSpark, createHitTracker, hitElapsed, hitSquash, projectileTrailColor, projectileTrailSpark, stepBoxAnim, updateKartEffects } from './itemVisuals';
 
 function kartVisual() {
   const root = new THREE.Group();
@@ -20,6 +20,10 @@ describe('item meshes', () => {
       expect(mesh.material).toBe(other.material);
       expect(mesh.children).toHaveLength(0);
       expect(Array.isArray(mesh.material)).toBe(false);
+      expect(mesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+      const finish = mesh.material as THREE.MeshStandardMaterial;
+      expect(finish.emissiveIntensity).toBeGreaterThan(1);
+      expect(finish.metalness).toBeGreaterThan(0);
       expect(mesh.castShadow).toBe(false);
       expect((mesh.material as THREE.Material).transparent).toBe(false);
       mesh.geometry.computeBoundingSphere();
@@ -98,9 +102,14 @@ describe('kart item effects', () => {
     kart.boostTime = 1;
     updateKartEffects(effects, kart, 0, 0, false);
     const boostColor = core.material.color.getHex();
+    const shock = effects.exhaust;
+    expect(shock.parent).toBe(effects.flame);
+    expect(shock.material.blending).toBe(THREE.AdditiveBlending);
+    const radius = shock.scale.x;
     const firstScale = core.scale.y;
     expect(boostColor).not.toBe(effects.flame.material.color.getHex());
     updateKartEffects(effects, kart, 0.12, 0, false);
+    expect(shock.scale.x).not.toBe(radius);
     expect(core.scale.y).not.toBe(firstScale);
     kart.effects.autoTime = 1;
     updateKartEffects(effects, kart, 0.2, 0, true);
@@ -210,7 +219,7 @@ describe('item box and hit animation', () => {
     expect(hitElapsed(fall, 1.4, false, 5.1)).toBe(Infinity);
   });
 
-  it('shows the aura ring only while aura is active, sharing an existing lambert material', () => {
+  it('shows the aura ring only while aura is active, with two additive colors', () => {
     const { effects, kart } = kartVisual();
     updateKartEffects(effects, kart, 0, 0, false);
     expect(effects.ring.visible).toBe(false);
@@ -220,7 +229,9 @@ describe('item box and hit animation', () => {
     expect(effects.ring.scale.x).not.toBeCloseTo(1);
     updateKartEffects(effects, kart, 0.2, 0.2, true);
     expect(effects.ring.scale.x).toBeCloseTo(1);
-    expect(effects.ring.material).toBe(createEntityMesh('bolt').material);
+    expect(effects.ring.material.blending).toBe(THREE.AdditiveBlending);
+    expect(effects.tiltRing.material.blending).toBe(THREE.AdditiveBlending);
+    expect(effects.ring.material.color.equals(effects.tiltRing.material.color)).toBe(false);
   });
 
   it('animates a tilted rainbow ring and stops it with reduced motion', () => {
@@ -242,7 +253,7 @@ describe('item box and hit animation', () => {
   });
 
   it('gives seekers and skycomets distinct reusable trail calculations', () => {
-    expect(BOLT_TRAIL_COUNT).toBe(6);
+    expect(BOLT_TRAIL_COUNT).toBe(8);
     expect(projectileTrailColor('bolt')).toBe(0xffdc41);
     expect(projectileTrailColor('seeker')).toBe(0xff5340);
     expect(projectileTrailColor('skycomet')).toBe(0x64e5ff);
@@ -306,4 +317,40 @@ describe('item box and hit animation', () => {
     expect(meshes).toHaveLength(6);
     expect(meshes.every((mesh) => mesh.scale.x === 0 && !mesh.frustumCulled)).toBe(true);
   });
+});
+
+it('caps plasma submissions at eight karts and reuses the batches next frame', () => {
+  const scene = new THREE.Scene();
+  const batches = new KartPlasmaBatches(scene);
+  const { effects } = kartVisual();
+  batches.register(effects);
+  effects.flame.visible = effects.ring.visible = true;
+  const meshes = scene.children as THREE.InstancedMesh[];
+  for (let i = 0; i < 9; i++) batches.add(effects);
+  expect(meshes.map(mesh => mesh.count)).toEqual([16, 16, 16, 16]);
+  for (const mesh of meshes) expect(mesh.count).toBe(mesh.instanceMatrix.count);
+  batches.clear();
+  batches.add(effects);
+  expect(meshes.map(mesh => mesh.count)).toEqual([2, 2, 2, 2]);
+});
+
+it('keeps both plasma mouths on the pipe centers throughout a boost', () => {
+  const { kart, effects } = kartVisual();
+  const scene = new THREE.Scene();
+  const batches = new KartPlasmaBatches(scene);
+  batches.register(effects);
+  kart.boostTime = 1;
+  for (const t of [0, 0.08, 0.17]) {
+    batches.clear();
+    updateKartEffects(effects, kart, t, t, false);
+    batches.add(effects);
+    effects.flame.traverse(mesh => expect(mesh.layers.isEnabled(0)).toBe(false));
+    const m = new THREE.Matrix4();
+    for (const i of [0, 1]) {
+      (scene.children[0] as THREE.InstancedMesh).getMatrixAt(i, m);
+      expect(m.elements[12]).toBeCloseTo(i ? 0.43 : -0.43);
+      expect(m.elements[13]).toBeCloseTo(0.66);
+      expect(m.elements[14]).toBeCloseTo(-1.58);
+    }
+  }
 });

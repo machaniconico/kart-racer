@@ -43,18 +43,18 @@ describe('itemScreenFlash', () => {
     expect(itemScreenFlash([fast], 2)).toMatchObject({ color: '#ffd65c' });
     const flash = itemScreenFlash([faster, fast], 2);
     expect(flash).toMatchObject({ color: '#65e5ff' });
-    expect(flash?.intensity).toBeGreaterThanOrEqual(0.18);
-    expect(flash?.intensity).toBeLessThanOrEqual(0.22);
-    expect(itemScreenFlash([fast], 2)?.intensity).toBeCloseTo(0.18);
+    expect(flash?.intensity).toBeGreaterThanOrEqual(0.21);
+    expect(flash?.intensity).toBeLessThanOrEqual(0.25);
+    expect(itemScreenFlash([fast], 2)?.intensity).toBeCloseTo(0.21);
   });
 
   it('flashes local use gold, aura_start rainbow magenta and block emerald, but never remote ones', () => {
     const use = itemScreenFlash([{ type: 'use', kartId: 2 }], 2);
     const aura = itemScreenFlash([{ type: 'aura_start', kartId: 2 }], 2);
     const block = itemScreenFlash([{ type: 'block', kartId: 2 }], 2);
-    expect(use).toEqual({ color: '#ffe45e', intensity: 0.16 });
-    expect(aura).toEqual({ color: '#ff5ce6', intensity: 0.24 });
-    expect(block).toEqual({ color: '#4dffb8', intensity: 0.16 });
+    expect(use).toEqual({ color: '#ffe45e', intensity: 0.19 });
+    expect(aura).toEqual({ color: '#ff5ce6', intensity: 0.28 });
+    expect(block).toEqual({ color: '#4dffb8', intensity: 0.19 });
     expect(itemScreenFlash([
       { type: 'use', kartId: 0 }, { type: 'aura_start', kartId: 0 }, { type: 'block', kartId: 0 },
       { type: 'pickup', kartId: 2 },
@@ -67,8 +67,8 @@ describe('itemScreenFlash', () => {
     const aura = itemScreenFlash([{ type: 'aura_start', kartId: 2 }], 2)!;
     const cyan = itemScreenFlash([{ type: 'boost', kartId: 2, value: 3 }], 2)!;
     const use = itemScreenFlash([{ type: 'use', kartId: 2 }], 2)!;
-    expect(storm.intensity).toBeCloseTo(0.42);
-    expect(hit.intensity).toBeCloseTo(0.3);
+    expect(storm.intensity).toBeCloseTo(0.46);
+    expect(hit.intensity).toBeCloseTo(0.34);
     expect([storm, hit, aura, cyan, use].map((f) => f.intensity)).toEqual(
       [...[storm, hit, aura, cyan, use].map((f) => f.intensity)].sort((a, b) => b - a));
   });
@@ -101,11 +101,13 @@ describe('ItemBurstSystem', () => {
     expect([rings.count, cores.count]).toEqual([0, 0]);
     bursts.spawn('explosion', 2, 6, 8, 0x52ddff);
     bursts.update(0, false);
-    expect([rings.count, cores.count]).toEqual([2, 2]); // double shockwave, flame core + white-hot center
+    expect([rings.count, cores.count]).toEqual([3, 2]); // triple shockwave, flame core + bright center
     const ringStart = instance(rings);
     const coreStart = instance(cores);
     const coreOpacity = opacity(cores);
     const ringOpacity = opacity(rings);
+    expect(coreOpacity).toBeCloseTo(0.11);
+    expect(ringOpacity).toBeCloseTo(0.14);
     const tint = new THREE.Color();
     cores.getColorAt(0, tint);
     expect(tint.getHex()).toBe(0x52ddff);
@@ -136,20 +138,21 @@ describe('ItemBurstSystem', () => {
     bursts.dispose();
   });
 
-  it('layers every burst kind with the agreed rings, cores, columns and large sparks', () => {
+  it('layers every burst kind with the agreed rings, cores, columns and small sparks', () => {
     const scene = new THREE.Scene();
     const bursts = new ItemBurstSystem(scene);
     const rings = pool(scene, 'RingGeometry');
     const cores = pool(scene, 'IcosahedronGeometry');
     const sparks = pool(scene, 'OctahedronGeometry');
     const columns = pool(scene, 'CylinderGeometry');
+    const spikes = pool(scene, 'ConeGeometry');
     const expected = {
-      use: { rings: 2, cores: 1, columns: 1, sparks: 24 },
-      boost: { rings: 2, cores: 1, columns: 0, sparks: 24 },
-      explosion: { rings: 2, cores: 2, columns: 0, sparks: 36 },
-      hit: { rings: 2, cores: 1, columns: 0, sparks: 22 },
-      zap: { rings: 2, cores: 1, columns: 3, sparks: 22 },
-      shield: { rings: 2, cores: 1, columns: 1, sparks: 20 },
+      use: { rings: 2, cores: 1, columns: 0, sparks: 38, spikes: 13 },
+      boost: { rings: 2, cores: 1, columns: 0, sparks: 38, spikes: 12 },
+      explosion: { rings: 3, cores: 2, columns: 0, sparks: 56, spikes: 17 },
+      hit: { rings: 2, cores: 1, columns: 0, sparks: 36, spikes: 12 },
+      zap: { rings: 2, cores: 1, columns: 5, sparks: 44, spikes: 14 },
+      shield: { rings: 2, cores: 1, columns: 0, sparks: 36, spikes: 11 },
     } as const;
     for (const [kind, want] of Object.entries(expected)) {
       bursts.clear();
@@ -157,17 +160,49 @@ describe('ItemBurstSystem', () => {
       expect(rings.count, `${kind} rings`).toBe(want.rings);
       expect(cores.count, `${kind} cores`).toBe(want.cores);
       expect(columns.count, `${kind} columns`).toBe(want.columns);
+      expect(spikes.count, kind).toBe(want.spikes);
+      const tint = new THREE.Color();
+      const tones = new Set<number>();
+      for (let i = 0; i < sparks.count; i++) {
+        sparks.getColorAt(i, tint);
+        tones.add(tint.getHex());
+      }
+      expect(tones.size).toBeGreaterThanOrEqual(3);
       expect(sparks.count, `${kind} sparks`).toBeGreaterThanOrEqual(want.sparks);
       for (let i = 0; i < sparks.count; i++) {
         const size = instance(sparks, i).scale.x;
-        expect(size, `${kind} spark ${i}`).toBeGreaterThanOrEqual(0.22 - 1e-6);
-        expect(size).toBeLessThanOrEqual(0.34 + 1e-6);
+        expect(size, `${kind} spark ${i}`).toBeGreaterThanOrEqual(0.055 - 1e-6);
+        expect(size).toBeLessThanOrEqual(0.1 + 1e-6);
       }
     }
     bursts.dispose();
   });
 
-  it('spawns a white-hot highlight ring inside a tinted outer ring', () => {
+  it('keeps overlapping details saturated and clear of the burst origin at peak brightness', () => {
+    const scene = new THREE.Scene();
+    const bursts = new ItemBurstSystem(scene);
+    const heading = Math.PI / 2; // The chase camera looks along X, so Z is lateral.
+    for (const kind of ['use', 'boost', 'zap', 'hit'] as const) bursts.spawn(kind, 0, 0, 0, undefined, heading);
+    bursts.update(0.08, false);
+    const sparks = pool(scene, 'OctahedronGeometry');
+    const rays = pool(scene, 'ConeGeometry');
+    const bolts = pool(scene, 'CylinderGeometry');
+    for (const mesh of [sparks, rays, bolts]) {
+      expect((mesh.material as THREE.Material).blending).toBe(THREE.NormalBlending);
+    }
+    for (let i = 0; i < sparks.count; i++) {
+      expect(Math.abs(instance(sparks, i).position.z)).toBeGreaterThan(1.5);
+    }
+    expect(opacity(sparks)).toBeLessThan(0.65);
+    expect(opacity(bolts)).toBeGreaterThan(0.85);
+    // The first cone is the dim vertical use pillar.
+    for (let i = 1; i < rays.count; i++) expect(Math.abs(instance(rays, i).position.z)).toBeGreaterThan(1.4);
+    expect(instance(rays, 1).scale.x).toBeGreaterThan(0.11);
+    expect(opacity(rays, 1)).toBeGreaterThan(0.75);
+    bursts.dispose();
+  });
+
+  it('spawns a saturated highlight ring inside a tinted outer ring', () => {
     const scene = new THREE.Scene();
     const bursts = new ItemBurstSystem(scene);
     const rings = pool(scene, 'RingGeometry');
@@ -179,6 +214,8 @@ describe('ItemBurstSystem', () => {
     expect(outer.getHex()).toBe(0xff0000);
     expect(inner.g).toBeGreaterThan(outer.g);
     expect(inner.b).toBeGreaterThan(outer.b);
+    expect(inner.g).toBeLessThan(0.1);
+    expect(inner.b).toBeLessThan(0.1);
     bursts.update(0.1, false);
     expect(instance(rings, 0).scale.x).toBeGreaterThan(instance(rings, 1).scale.x);
     bursts.dispose();
@@ -194,32 +231,35 @@ describe('ItemBurstSystem', () => {
     bursts.dispose();
   });
 
-  it('grows the explosion shockwave to a 8.5 m class outer ring', () => {
+  it('grows the explosion shockwave to a 10 m class outer ring', () => {
     const scene = new THREE.Scene();
     const bursts = new ItemBurstSystem(scene);
     const rings = pool(scene, 'RingGeometry');
     bursts.spawn('explosion', 0, 0, 0);
     bursts.update(0.54, false);
-    expect(instance(rings, 0).scale.x).toBeGreaterThan(8);
+    expect(instance(rings, 0).scale.x).toBeGreaterThan(10);
     bursts.dispose();
   });
 
-  it('anchors three thick, tall, differently yawed lightning bolts at ground level', () => {
+  it('anchors five slender, tapered, differently yawed lightning bolts at ground level', () => {
     const scene = new THREE.Scene();
     const bursts = new ItemBurstSystem(scene);
     const bolts = pool(scene, 'CylinderGeometry');
     bursts.spawn('zap', 4, 5, 6);
-    expect(bolts.count).toBe(3);
+    expect(bolts.count).toBe(5);
+    const { radiusTop, radiusBottom } = (bolts.geometry as THREE.CylinderGeometry).parameters;
+    expect(radiusTop).toBeLessThan(radiusBottom);
     const heights = new Set<number>();
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 5; i++) {
       const { position, scale } = instance(bolts, i);
       expect(position.y - scale.y / 2).toBeCloseTo(5);
       expect(scale.y).toBeGreaterThanOrEqual(12);
-      expect(scale.y).toBeLessThanOrEqual(14);
-      expect(scale.x).toBeGreaterThanOrEqual(2); // 0.31 base radius * width => ~0.7 m+ trunk
+      expect(scale.y).toBeLessThanOrEqual(18);
+      expect(scale.x * radiusBottom).toBeLessThanOrEqual(0.21);
+      expect(scale.x * radiusBottom).toBeGreaterThanOrEqual(0.15);
       heights.add(scale.y);
     }
-    expect(heights.size).toBe(3);
+    expect(heights.size).toBe(5);
     const yaw = (i: number) => {
       const m = new THREE.Matrix4();
       bolts.getMatrixAt(i, m);
@@ -230,8 +270,8 @@ describe('ItemBurstSystem', () => {
     bolts.getColorAt(0, tint);
     expect(tint.b).toBeGreaterThan(tint.r);
     bursts.update(0.35, false);
-    expect(bolts.count).toBe(3);
-    bursts.update(0.06, false); // staggered 0.36-0.40 s lifetimes
+    expect(bolts.count).toBe(5);
+    bursts.update(0.1, false); // staggered 0.368-0.44 s lifetimes
     expect(bolts.count).toBe(0);
     bursts.dispose();
   });
@@ -241,7 +281,7 @@ describe('ItemBurstSystem', () => {
     const bursts = new ItemBurstSystem(scene);
     const bolts = pool(scene, 'CylinderGeometry');
     bursts.spawn('zap', 0, 0, 0);
-    bursts.update(0.39, false);
+    bursts.update(0.43, false);
     expect(bolts.count).toBe(1);
     bursts.update(0.02, false);
     expect(bolts.count).toBe(0);
@@ -251,31 +291,31 @@ describe('ItemBurstSystem', () => {
   it('lifts a light pillar from below the kart for item use and shield', () => {
     const scene = new THREE.Scene();
     const bursts = new ItemBurstSystem(scene);
-    const columns = pool(scene, 'CylinderGeometry');
-    for (const kind of ['use', 'shield'] as const) {
+    const columns = pool(scene, 'ConeGeometry');
+    for (const kind of ['use', 'shield', 'explosion'] as const) {
       bursts.clear();
       bursts.spawn(kind, 0, 1, 0);
       const { position, scale } = instance(columns);
-      expect(position.y - scale.y / 2).toBeLessThan(1);
+      expect(position.y).toBeCloseTo(0.3);
       expect(scale.y).toBeGreaterThanOrEqual(7);
     }
     bursts.dispose();
   });
 
-  it('bounds active counts to the enlarged pools and reuses the same four draw meshes after clear', () => {
+  it('bounds active counts to the enlarged pools and reuses the same five draw meshes after clear', () => {
     const scene = new THREE.Scene();
     const bursts = new ItemBurstSystem(scene);
     const meshes = scene.children.slice() as THREE.InstancedMesh[];
     const counts = () => meshes.map((mesh) => mesh.count);
-    const capacities = [40, 24, 256, 36];
-    for (let i = 0; i < 32; i++) {
+    const capacities = meshes.map(mesh => mesh.instanceMatrix.count);
+    for (let i = 0; i < 64; i++) {
       bursts.spawn('explosion', i, 0, 0);
       bursts.spawn('zap', i, 0, 0);
       bursts.spawn('use', i, 0, 0);
     }
     expect(counts()).toEqual(capacities);
     bursts.clear();
-    expect(counts()).toEqual([0, 0, 0, 0]);
+    expect(counts()).toEqual([0, 0, 0, 0, 0]);
     bursts.spawn('explosion', 500, 0, 0);
     expect(instance(pool(scene, 'IcosahedronGeometry')).position.x).toBe(500);
     expect(scene.children).toEqual(meshes);
@@ -322,8 +362,8 @@ describe('ItemBurstSystem', () => {
     expect(pool(reduced, 'RingGeometry').count).toBeGreaterThan(0);
     expect(instance(pool(reduced, 'RingGeometry')).scale.x).toBeLessThan(instance(pool(normal, 'RingGeometry')).scale.x);
     a.update(0.15, false);
-    b.update(0.15, true);
-    expect(pool(normal, 'CylinderGeometry').count).toBe(3);
+    b.update(0.16, true);
+    expect(pool(normal, 'CylinderGeometry').count).toBe(5);
     expect(pool(reduced, 'CylinderGeometry').count).toBe(0);
     a.dispose();
     b.dispose();
@@ -335,9 +375,9 @@ describe('ItemBurstSystem', () => {
     bursts.spawn('use', 0, 0, 0);
     for (let i = 1; i <= 7; i++) bursts.spawn('zap', i * 3, 0, i * 2);
     const columns = pool(scene, 'CylinderGeometry');
-    expect(columns.count).toBe(22);
-    // The pool is not saturated, so the first bolt (the 'use' column) is still in place.
-    expect(instance(columns, 0).position.x).toBe(0);
+    expect(columns.count).toBe(35);
+    expect(instance(pool(scene, 'ConeGeometry'), 0).position.x).toBe(0);
+    expect(pool(scene, 'OctahedronGeometry').count).toBe(38 + 7 * 44);
     bursts.dispose();
   });
 
@@ -349,7 +389,7 @@ describe('ItemBurstSystem', () => {
     const before = instance(rings);
     for (const dt of [NaN, Infinity, -Infinity, -0.1]) bursts.update(dt, true);
     expect(instance(rings)).toEqual(before);
-    expect(rings.count).toBe(2);
+    expect(rings.count).toBe(3);
     bursts.dispose();
   });
 
@@ -366,7 +406,7 @@ describe('ItemBurstSystem', () => {
     bursts.dispose();
     bursts.spawn('hit', 0, 0, 0);
     expect(scene.children).toHaveLength(0);
-    expect(released).toHaveLength(9);
+    expect(released).toHaveLength(12);
     expect(new Set(released)).toEqual(sources);
   });
 });

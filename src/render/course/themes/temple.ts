@@ -1,9 +1,10 @@
+import * as kit from '../sceneryGeometry';
 import * as THREE from 'three';
 import { sampleTrack } from '../../../sim/track';
 import type { Track } from '../../../sim/types';
 import { widthAt } from '../../../sim/corridor';
 import type { SceneryBudget } from '../CourseTheme';
-import { material, terrainHeight, type CourseTheme } from '../buildCourse';
+import { terrainHeight, type CourseTheme } from '../buildCourse';
 
 export const templePalette = {
   gold: 0xd8b65a, moss: 0x536d39, stone: 0x85877a,
@@ -24,9 +25,10 @@ export const temple: CourseTheme = {
       dirt: 0x536d39, pit: 0x253d34, spin: templePalette.gold },
     dust: 0xa8a682,
   },
-  // Density 1.4x meadow (near 170 / far 460): distances divided by 1.4.
+  sky: { preset: 'day' },
   fog: { color: templePalette.fog, near: 121, far: 329 },
   lighting: {
+    exposure: 1.12, environmentIntensity: 0.42,
     hemisphere: { sky: 0xe2edcc, ground: 0x354b35, intensity: 2.0 },
     sun: { color: 0xffe3a4, intensity: 2.0, position: [70, 100, 40], offset: [55, 85, 35] },
   },
@@ -39,14 +41,11 @@ export const temple: CourseTheme = {
     // city blocks with stepped stone columns entirely inside that footprint.
     const columns = scene.getObjectByName('island-scenery:building') as THREE.InstancedMesh | undefined;
     if (!columns) return;
-    const profile = [
-      new THREE.Vector2(0.5, -0.5), new THREE.Vector2(0.5, -0.38),
-      new THREE.Vector2(0.29, -0.34), new THREE.Vector2(0.29, 0.32),
-      new THREE.Vector2(0.5, 0.38), new THREE.Vector2(0.5, 0.5),
-    ];
     columns.geometry.dispose();
-    columns.geometry = new THREE.LatheGeometry(profile, 8);
-    (columns.material as THREE.MeshLambertMaterial).color.setHex(templePalette.stone);
+    columns.geometry = kit.column();
+    const stone = columns.material as THREE.MeshStandardMaterial;
+    stone.vertexColors = true;
+    stone.color.setHex(0xe4d5b6);
   },
 };
 
@@ -65,16 +64,14 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
   const transform = new THREE.Object3D();
   let seed = 1406;
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.35, 0.65, 7, 5),
-    material(0x514e36), budget.trees);
-  const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0),
-    material(templePalette.jungle), budget.trees);
-  const stones = new THREE.InstancedMesh(new THREE.BoxGeometry(2.8, 2, 2.2),
-    material(templePalette.stone), budget.rocks);
-  const ferns = new THREE.InstancedMesh(new THREE.ConeGeometry(1.2, 1.4, 5),
-    material(templePalette.moss), budget.flowers);
-  const relics = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.8, 1.1, 3, 6),
-    material(templePalette.gold), 24);
+  const trunks = new THREE.InstancedMesh(kit.trunk(7).translate(0, -3.5, 0),
+    kit.finish(0x73573a), budget.trees);
+  const crowns = new THREE.InstancedMesh(kit.crown().scale(0.29, 0.36, 0.31),
+    kit.finish(0x447844), budget.trees);
+  const stones = new THREE.InstancedMesh(kit.ashlar().scale(2.8, 2, 2.2),
+    kit.finish(templePalette.stone), budget.rocks);
+  const ferns = new THREE.InstancedMesh(kit.fan().translate(0, -0.7, 0), kit.finish(), budget.flowers);
+  const relics = new THREE.InstancedMesh(kit.relic(), kit.finish(0xe9ce93, 0.51, 0.22), 24);
   trunks.name = 'temple:trunks'; crowns.name = 'temple:canopies';
   stones.name = 'temple:ruins'; ferns.name = 'temple:ferns'; relics.name = 'temple:relics';
   trunks.castShadow = true; stones.castShadow = true;
@@ -116,13 +113,13 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
   buildRuins(track, scene, random);
 }
 
-/** Unit-box / unit-cylinder instances (scaled per instance) keep each new feature to one draw call. */
+/** Each tier, broken shaft and overgrown lintel stays in its own instance batch. */
 function buildRuins(track: Track, scene: THREE.Group, random: () => number): void {
   const transform = new THREE.Object3D();
-  const pyramids = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material(templePalette.stone), 6);
-  const columns = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.5, 0.5, 4.5, 6), material(templePalette.moss), 24);
-  const arches = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material(0x7a7c6b), 18);
-  const vines = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material(templePalette.jungle), 40);
+  const pyramids = new THREE.InstancedMesh(kit.templeTier(), kit.finish(0xd4c6a9), 6);
+  const columns = new THREE.InstancedMesh(kit.column(true).scale(1, 4.5, 1), kit.finish(), 24);
+  const arches = new THREE.InstancedMesh(kit.ashlar(), kit.finish(0xb6ab89), 18);
+  const vines = new THREE.InstancedMesh(kit.vine(), kit.finish(), 40);
   pyramids.name = 'temple:pyramids'; columns.name = 'temple:mossColumns';
   arches.name = 'temple:arches'; vines.name = 'temple:vines';
   const counts = { pyramids: 0, columns: 0, arches: 0, vines: 0 };
@@ -150,7 +147,7 @@ function buildRuins(track: Track, scene: THREE.Group, random: () => number): voi
     mesh.setMatrixAt(counts[key]++, transform.matrix);
   };
   for (let i = 0; i < 2; i++) {
-    const at = spot(0.3 + i * 0.4, i ? -1 : 1, 40, 22);
+    const at = spot(i ? 0.56 : 0.035, i ? -1 : 1, 40, 22);
     if (!at) continue;
     [[18, 5], [12, 5], [7, 5]].reduce((base, [size, height]) => {
       put(pyramids, 'pyramids', at.x, at.y + base + height / 2, at.z, at.heading, size, height, size);
@@ -168,10 +165,13 @@ function buildRuins(track: Track, scene: THREE.Group, random: () => number): voi
     put(arches, 'arches', at.x - gx, at.y + 3, at.z - gz, at.heading, 1.2, 6, 1.2);
     put(arches, 'arches', at.x + gx, at.y + 2, at.z + gz, at.heading, 1.2, 4, 1.2); // broken stump
     put(arches, 'arches', at.x - gx * 0.3, at.y + 5.6, at.z - gz * 0.3, at.heading, 4.4, 0.9, 1.2, 0.25); // fallen lintel
-  }
-  for (let i = 0; i < 40; i++) {
-    const at = spot((i + random()) / 40, i % 2 ? -1 : 1, 6 + random() * 6, 1);
-    if (at) put(vines, 'vines', at.x, at.y + 3.2, at.z, random() * Math.PI, 0.18, 6.4, 0.18);
+    for (let j = 0; j < (i < 4 ? 7 : 6); j++) {
+      const along = -2.85 + j * 0.63;
+      const face = j % 2 ? 0.64 : -0.64;
+      put(vines, 'vines', at.x + Math.cos(at.heading) * along + Math.sin(at.heading) * face,
+        at.y + 5.7 + (along + 0.9) * 0.25, at.z - Math.sin(at.heading) * along + Math.cos(at.heading) * face,
+        at.heading, 1, 0.55 + random(), 1);
+    }
   }
   for (const [mesh, key] of [[pyramids, 'pyramids'], [columns, 'columns'], [arches, 'arches'], [vines, 'vines']] as const) {
     mesh.count = counts[key];

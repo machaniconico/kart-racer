@@ -1,3 +1,5 @@
+import { CourseMaterials } from '../courseMaterials';
+import * as kit from '../sceneryGeometry';
 import * as THREE from 'three';
 import { widthAt } from '../../../sim/corridor';
 import { sampleTrack } from '../../../sim/track';
@@ -23,8 +25,10 @@ export const lunar: CourseTheme = {
       dirt: 0x89878d, pit: lunarPalette.crater },
     dust: 0x9b9ca6,
   },
+  sky: { preset: 'space' },
   fog: { color: lunarPalette.sky, near: 1800, far: 6000 },
   lighting: {
+    exposure: 1.09, environmentIntensity: 0.52,
     hemisphere: { sky: 0xddeaff, ground: 0x55515f, intensity: 1.7 },
     sun: { color: 0xffffff, intensity: 2.5, position: [90, 120, -50], offset: [70, 100, -40] },
   },
@@ -48,10 +52,10 @@ function clearsRoads(track: Track, x: number, z: number, radius: number): boolea
 
 function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): void {
   const rocks = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1), material(lunarPalette.rock), budget.rocks);
-  const rims = new THREE.InstancedMesh(new THREE.TorusGeometry(3, 0.65, 4, 12), material(0x92929b), budget.trees);
-  const beacons = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.18, 0.3, 1.8, 6),
-    new THREE.MeshLambertMaterial({ color: lunarPalette.habitat, emissive: lunarPalette.accent,
-      emissiveIntensity: 0.35 }), budget.flowers);
+  const rims = new THREE.InstancedMesh(kit.crater(), kit.finish(), budget.trees);
+  const beacons = new THREE.InstancedMesh(kit.marker(),
+    new THREE.MeshStandardMaterial({ color: lunarPalette.habitat, vertexColors: true, metalness: 0.46,
+      roughness: 0.32, emissive: lunarPalette.accent, emissiveIntensity: 0.16 }), budget.flowers);
   rocks.name = 'lunar:rocks'; rims.name = 'lunar:crater-rims'; beacons.name = 'lunar:beacons';
   rocks.castShadow = true;
   const transform = new THREE.Object3D();
@@ -73,7 +77,7 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
         const ground = terrainHeight(track, { distance, offset, height: point.y, heading: Math.atan2(point.tx, point.tz) });
         const halfHeight = mesh === rocks ? 0.55 : mesh === rims ? 0.15 : 0.9;
         transform.position.set(x, ground + halfHeight * size, z);
-        transform.rotation.set(mesh === rims ? -Math.PI / 2 : 0, mesh === rims ? 0 : random() * Math.PI * 2, 0);
+        transform.rotation.set(0, random() * Math.PI * 2, 0);
         transform.scale.set(scale[0]!, scale[1]!, scale[2]!);
         transform.updateMatrix();
         mesh.setMatrixAt(placed++, transform.matrix);
@@ -85,7 +89,7 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
   }
 }
 
-function buildLandmarks(track: Track, scene: THREE.Group): void {
+function buildLandmarks(track: Track, scene: THREE.Group, materials = new CourseMaterials()): void {
   // A camera-following globe stays fixed in the black sky, with no particle stars or external textures.
   const earthGeometry = new THREE.SphereGeometry(42, 32, 20);
   const vertices = earthGeometry.getAttribute('position');
@@ -104,7 +108,7 @@ function buildLandmarks(track: Track, scene: THREE.Group): void {
   const earth = new THREE.Mesh(earthGeometry, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }));
   earth.name = 'lunar:earth';
   earth.position.set(170, 70, 350);
-  const sky = scene.children.find(object => object instanceof THREE.Mesh && object.material instanceof THREE.ShaderMaterial);
+  const sky = scene.getObjectByName('course:sky');
   (sky ?? scene).add(earth);
 
   for (const deck of track.def.decks ?? []) {
@@ -116,14 +120,14 @@ function buildLandmarks(track: Track, scene: THREE.Group): void {
     tube.rotation.y = Math.atan2(point.tx, point.tz);
     // The arch's feet sit outside the rails; the lowest roof over the road is above kart headroom.
     const shell = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, deck.to - deck.from,
-      16, 1, true, Math.PI / 2, Math.PI),
-    new THREE.MeshLambertMaterial({ color: lunarPalette.accent, transparent: true, opacity: 0.2,
-      side: THREE.DoubleSide, depthWrite: false }));
+      24, 1, true, Math.PI / 2, Math.PI),
+    new THREE.MeshStandardMaterial({ color: lunarPalette.accent, roughness: 0.13, metalness: 0.2, transparent: true, opacity: 0.17,
+      side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false }));
     shell.name = 'lunar:habitat-glass';
     shell.rotation.x = Math.PI / 2;
     tube.add(shell);
-    const ribGeometry = new THREE.TorusGeometry(radius, 0.28, 4, 16, Math.PI);
-    const ribMaterial = material(lunarPalette.habitat);
+    const ribGeometry = kit.habitatRib(radius);
+    const ribMaterial = materials.get('metal', lunarPalette.habitat, THREE.FrontSide, true);
     for (let z = -(deck.to - deck.from) / 2; z <= (deck.to - deck.from) / 2; z += 10) {
       const rib = new THREE.Mesh(ribGeometry, ribMaterial);
       rib.name = 'lunar:habitat-rib';

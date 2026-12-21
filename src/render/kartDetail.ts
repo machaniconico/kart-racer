@@ -1,3 +1,9 @@
+import { DRIFT_BLUE_TIME, DRIFT_ORANGE_TIME } from '../sim/race';
+
+export function driftTier(seconds: number) {
+  return seconds >= DRIFT_ORANGE_TIME ? 2 : seconds >= DRIFT_BLUE_TIME ? 1 : 0;
+}
+
 const MAX_WHEEL_YAW = 0.42;
 const SLIPSTREAM_LINE_BOOST = 0.18;
 const SLIPSTREAM_MIN_TIME = 0.25;

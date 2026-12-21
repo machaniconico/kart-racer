@@ -1,10 +1,12 @@
+import { CourseMaterials } from '../courseMaterials';
+import { tint } from '../../geometryBatch';
+import * as kit from '../sceneryGeometry';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { projectToTrack, sampleTrack } from '../../../sim';
 import type { Track } from '../../../sim';
 import { NEON_TUNNEL } from '../../../sim/tracks/neon';
 import type { CourseTheme } from '../buildCourse';
-import { material } from '../buildCourse';
 
 const cyan = 0x56efff;
 const pink = 0xff58b9;
@@ -21,8 +23,10 @@ export const neon: CourseTheme = {
     motionBarrier: pink, motionSpin: cyan,
     dust: 0x59e6ff,
   },
+  sky: { preset: 'night' },
   fog: { color: 0x27243e, near: 160, far: 450 },
   lighting: {
+    exposure: 1.18, environmentIntensity: 0.84,
     hemisphere: { sky: 0x98b9ff, ground: 0x433256, intensity: 1.45 },
     sun: { color: 0xc3d7ff, intensity: 0.85, position: [70, 100, 40], offset: [55, 85, 35] },
   },
@@ -34,7 +38,7 @@ export const neon: CourseTheme = {
   buildLandmarks,
 };
 
-function buildProps(track: Track, scene: THREE.Group): void {
+function buildProps(track: Track, scene: THREE.Group, _budget: CourseTheme['budget'], materials = new CourseMaterials()): void {
   const candidates: { x: number; z: number; width: number; depth: number; height: number }[] = [];
   const xs = track.samples.map(point => point.x);
   const zs = track.samples.map(point => point.z);
@@ -50,64 +54,41 @@ function buildProps(track: Track, scene: THREE.Group): void {
       const z = minZ + row / 11 * (maxZ - minZ);
       const width = 16 + (row * 7 + column * 3) % 9;
       const depth = 16 + (row * 3 + column * 7) % 9;
-      const clearance = wallHalfWidth + Math.hypot(width, depth) / 2 + 5;
+      const clearance = wallHalfWidth + Math.hypot(width, depth) * 0.56 + 5;
       if (Math.abs(projectToTrack(track, x, z).offset) < clearance) continue;
       candidates.push({ x, z, width, depth, height: 20 + (row * 17 + column * 11) % 49 });
     }
   }
-  // 60 buildings × (body + 32 windows + 2 signs) × 12 = 25,200 triangles.
-  // Distribute this fixed scenery allowance over the whole expanded city.
   const count = Math.min(60, candidates.length);
   const blocks = Array.from({ length: count }, (_, i) => candidates[Math.floor(i * candidates.length / count)]!);
-  const geometry = new THREE.BoxGeometry(1, 1, 1);
-  const buildings = new THREE.InstancedMesh(geometry, material(0xffffff), blocks.length);
-  const glow = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-  const windows = new THREE.InstancedMesh(geometry, glow, blocks.length * 4 * 8);
-  const signs = new THREE.InstancedMesh(geometry, glow, blocks.length * 2);
+  // Twin beacon crowns mark the elevated grid boulevard and the tunnel district.
+  for (const station of [110, NEON_TUNNEL.from]) {
+    const p = sampleTrack(track, station);
+    const distance = (block: typeof blocks[number]) => Math.hypot(block.x - p.x, block.z - p.z);
+    const nearest = blocks.slice().sort((a, b) => distance(a) - distance(b));
+    for (const block of nearest.slice(0, 2)) block.height = 92;
+  }
+  const glass = materials.get('facade', 0x63b4ff, THREE.FrontSide, true).clone();
+  glass.emissiveIntensity = 1.65;
+  const tower = kit.cityBlocks(scene, count, ['neon:buildings','neon:frames','neon:signs'], [
+    glass, kit.finish(0x889bd8, 0.32, 0.72), new THREE.MeshBasicMaterial({ toneMapped: false }),
+  ]);
   const transform = new THREE.Object3D();
-  let windowIndex = 0;
   for (const [index, block] of blocks.entries()) {
     const { x, z, width, depth, height } = block;
     transform.position.set(x, height / 2 - 1.35, z);
     transform.scale.set(width, height, depth);
-    transform.rotation.set(0, 0, 0);
     transform.updateMatrix();
-    buildings.setMatrixAt(index, transform.matrix);
-    buildings.setColorAt(index, new THREE.Color(index % 2 ? 0x25344e : 0x34314c));
-    const color = new THREE.Color(index % 3 ? cyan : pink);
-    for (let face = 0; face < 4; face++) {
-      const angle = face * Math.PI / 2;
-      for (let floor = 0; floor < 8; floor++) {
-        transform.position.set(x + Math.sin(angle) * (width / 2 + 0.06),
-          3 + floor * (height - 7) / 8, z + Math.cos(angle) * (depth / 2 + 0.06));
-        transform.rotation.set(0, angle, 0);
-        transform.scale.set((face % 2 ? depth : width) * (floor % 3 ? 0.7 : 0.4), 0.4, 0.12);
-        transform.updateMatrix();
-        windows.setMatrixAt(windowIndex, transform.matrix);
-        windows.setColorAt(windowIndex++, color.clone().multiplyScalar(0.55));
-      }
-    }
-    // Oversized luminous panels and rooftop strips read as signs at race speed.
-    transform.rotation.set(0, 0, 0);
-    transform.position.set(x, height * 0.65, z + depth / 2 + 0.18);
-    transform.scale.set(width * 0.48, 3.2, 0.3);
-    transform.updateMatrix();
-    signs.setMatrixAt(index * 2, transform.matrix);
-    signs.setColorAt(index * 2, color);
-    transform.position.set(x, height - 1.2, z);
-    transform.scale.set(width + 0.3, 0.25, depth + 0.3);
-    transform.updateMatrix();
-    signs.setMatrixAt(index * 2 + 1, transform.matrix);
-    signs.setColorAt(index * 2 + 1, color);
+    tower(index, transform.matrix, index % 2 ? 0x829acf : 0xb987dc, index % 5 ? cyan : pink);
   }
-  buildings.name = 'neon:buildings';
-  windows.name = 'neon:windows';
-  signs.name = 'neon:signs';
-  // Scenery does not cast shadows: the karts retain their existing shadow pass.
-  scene.add(buildings, windows, signs);
 }
 
-function buildLandmarks(track: Track, scene: THREE.Group): void {
+function buildLandmarks(track: Track, scene: THREE.Group, materials = new CourseMaterials()): void {
+  const road = scene.getObjectByName('road') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  if (road) {
+    road.material = road.material.clone();
+    road.material.roughness = 0.43;
+  }
   const entrance = sampleTrack(track, NEON_TUNNEL.from);
   const exit = sampleTrack(track, NEON_TUNNEL.to);
   const direction = new THREE.Vector3(exit.x - entrance.x, 0, exit.z - entrance.z).normalize();
@@ -116,27 +97,23 @@ function buildLandmarks(track: Track, scene: THREE.Group): void {
   // The Y-to-X rotation puts the upper arch at pi..2pi. Cull its exterior
   // so a chase camera outside the shell can still see the kart and road.
   const tunnel = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 32, 1, true, Math.PI, Math.PI),
-    new THREE.MeshLambertMaterial({ color: 0x24314c, emissive: 0x10172c, side: THREE.BackSide }));
+    materials.get('metal', 0x39496c, THREE.BackSide));
   tunnel.position.set((entrance.x + exit.x) / 2, entrance.y, (entrance.z + exit.z) / 2);
   tunnel.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
   tunnel.name = 'neon:tunnel';
   // These lights belong to the tunnel below the deck. Batch them as static
   // geometry so the generic scenery-instance clearance pass preserves them.
   const parts: THREE.BufferGeometry[] = [];
-  const addLight = (geometry: THREE.BufferGeometry, color: number): void => {
-    const rgb = new THREE.Color(color);
-    const colors = new Float32Array(geometry.getAttribute('position').count * 3);
-    for (let i = 0; i < colors.length; i += 3) rgb.toArray(colors, i);
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    parts.push(geometry);
-  };
+  const ribs: THREE.BufferGeometry[] = [];
   const transform = new THREE.Object3D();
   transform.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), direction);
   for (let i = 0; i < 9; i++) {
     const point = sampleTrack(track, NEON_TUNNEL.from + i / 8 * length);
     transform.position.set(point.x, point.y, point.z);
     transform.updateMatrix();
-    addLight(new THREE.TorusGeometry(radius - 0.08, 0.12, 5, 32).applyMatrix4(transform.matrix), i % 2 ? pink : cyan);
+    ribs.push(new THREE.TorusGeometry(radius, 0.29, 4, 24, Math.PI).applyMatrix4(transform.matrix));
+    parts.push(tint(new THREE.TorusGeometry(radius - 0.27, 0.105, 5, 32)
+      .applyMatrix4(transform.matrix), i % 2 ? pink : cyan));
   }
   for (let i = 0; i < 2; i++) {
     const offset = (i * 2 - 1) * (track.def.wallHalfWidth - 0.35);
@@ -144,11 +121,14 @@ function buildLandmarks(track: Track, scene: THREE.Group): void {
       tunnel.position.z + entrance.nz * offset);
     transform.rotation.set(0, Math.atan2(entrance.tx, entrance.tz), 0);
     transform.updateMatrix();
-    addLight(new THREE.BoxGeometry(0.16, 0.16, length).applyMatrix4(transform.matrix), cyan);
+    parts.push(tint(new THREE.BoxGeometry(0.16, 0.16, length).applyMatrix4(transform.matrix), cyan));
   }
   const lights = new THREE.Mesh(mergeGeometries(parts)!,
     new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
   parts.forEach(part => part.dispose());
   lights.name = 'neon:tunnel-lights';
-  scene.add(tunnel, lights);
+  const frame = new THREE.Mesh(mergeGeometries(ribs)!, materials.get('metal', 0x829bc4));
+  ribs.forEach(part => part.dispose());
+  frame.name = 'neon:tunnel-ribs';
+  scene.add(tunnel, lights, frame);
 }

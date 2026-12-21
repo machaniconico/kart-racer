@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import * as THREE from 'three';
 import { WebGLGeometries } from 'three/src/renderers/webgl/WebGLGeometries.js';
 import { WebGLInfo } from 'three/src/renderers/webgl/WebGLInfo.js';
-import { buildTrack, getTrack, projectToTrack, rollAt, sampleTrack, surfaceHeightAt } from '../../sim';
+import { createRace, buildTrack, getTrack, projectToTrack, rollAt, sampleTrack, surfaceHeightAt } from '../../sim';
 import type { Barrier, RaceState, SurfaceZone, Track, TrackId } from '../../sim';
 import * as trackRegistry from '../../sim/tracks';
 import { islandSplit } from '../../sim/tracks/features';
@@ -11,8 +11,11 @@ import { GameUI } from '../../ui/GameUI';
 import { barrierCenterAt, barrierHalfWidthAt, exclusionAt, KART_RADIUS, widthAt } from '../../sim/corridor';
 import { bankCourse, figureEightCourse, figureEightCrossings, stadiumSections } from '../../sim/elevation.fixture';
 import { kartRotationZ, rolledLocalPointY } from '../kartRoll';
+import { ItemBurstSystem } from '../itemBurst';
+import { attachKartEffects, KartPlasmaBatches, updateKartEffects } from '../itemVisuals';
 import { GameRenderer } from '../GameRenderer';
-import { buildCourse, place, terrainHeight, type Course } from './buildCourse';
+import { buildCourse, disposeObjectTree, place, terrainHeight, type Course } from './buildCourse';
+import { CourseMaterials } from './courseMaterials';
 import { buildMotion } from './motion';
 import { RoadIndex } from './roadIndex';
 import { meadow } from './themes/meadow';
@@ -37,58 +40,31 @@ import { velodrome } from './themes/velodrome';
 import { spire } from './themes/spire';
 import { aqueduct } from './themes/aqueduct';
 
-// M2.5 re-measured by e2e/courses.spec.ts, 2026-10-11: Chromium, 1280x720, DPR 1,
-// desktop shadows, createRace(127, { trackId }), 8 stationary grid karts.
-// GameRenderer.update(state, captureRenderSnapshot(state), 1, 0, 'race')
-// rendered 10 times per course; EVERY frame had the calls/triangles below
-// (renderer.info.render, including shadows). Meshes count buildCourse only.
-// M1-04 -> M2.5 (drawCalls / triangles / meshes):
-// meadow 123 / 41_530 / 29 -> 123 / 41_530 / 29 (layout 2).
-// canyon 128 / 46_784 / 33 -> 129 / 54_564 / 40 (layout 4).
-// snowpeak 125 / 41_810 / 33 -> 125 / 41_952 / 31 (layout 2).
-// neon 125 / 66_080 / 30 -> 125 / 62_748 / 30 (layout 2).
-// M4-05, same Chromium setup and all 10 frames: snowpeak layout 2 -> 3,
-// 125 / 41_952 / 31 -> 125 / 42_296 / 31 (bank boundaries add ribbon triangles).
-// M5-05 / v15: same seed-127 Chromium setup after all four layouts and shared followups.
-// Grid budgets include shadows; meshes include moving bands and spin discs.
-// Approach draw budgets are exercised alongside the grid in e2e/courses.spec.ts.
-// M6-09, Chromium headless on darwin, 1280x720 DPR 1, seed 127, all 10 grid frames:
-// canyon 138 / 124_808 / 42 -> 139 / 124_630 / 43; pit rim paint adds one mesh,
-// pit clipping removes degenerate road triangles, clips edge vertices and wall instances;
-// island clearance removes a rock.
-// neon 134 / 115_360 / 38 -> 134 / 115_336 / 38; two tapered building instances removed.
-// meadow 125 / 107_048 / 34 and snowpeak 129 / 112_768 / 36 are unchanged.
+// Full-grid CPU submission counts from Three with a stub GL context
+// (640x360, seed 127, shadows and HDR passes included). Meshes count buildCourse only.
 type RenderBaseline = { drawCalls: number; triangles: number; meshes: number };
-// M6-05 / v16: Chromium on darwin-arm64, 1280×720, DPR 1, seed 127, 10 stationary frames.
-// All ten grid frames matched; all feature views also passed the length-based trianglesCap.
 const RENDER_BASELINE: Record<TrackId, RenderBaseline | null> = {
-  meadow: { drawCalls: 125, triangles: 107_048, meshes: 34 },
-  canyon: { drawCalls: 139, triangles: 124_630, meshes: 43 },
-  snowpeak: { drawCalls: 129, triangles: 112_768, meshes: 36 },
-  neon: { drawCalls: 134, triangles: 115_336, meshes: 38 },
-  harbor: { drawCalls: 129, triangles: 110_460, meshes: 47 },
-  forest: { drawCalls: 134, triangles: 133_980, meshes: 38 },
-  volcano: { drawCalls: 132, triangles: 100_648, meshes: 37 },
-  skyline: { drawCalls: 136, triangles: 90_174, meshes: 40 },
-  // M10-10 / v18: same Chromium darwin-arm64 setup (seed 127, all 10 grid frames identical);
-  // meshes from buildCourse in this file. Mirrored in e2e/courses-m10.spec.ts.
-  dunes: { drawCalls: 126, triangles: 92_010, meshes: 32 },
-  garden: { drawCalls: 123, triangles: 105_118, meshes: 42 },
-  speedway: { drawCalls: 125, triangles: 73_308, meshes: 30 },
-  bayou: { drawCalls: 127, triangles: 79_339, meshes: 39 },
-  cavern: { drawCalls: 130, triangles: 88_825, meshes: 36 },
-  temple: { drawCalls: 142, triangles: 98_818, meshes: 47 },
-  serpentine: { drawCalls: 123, triangles: 110_066, meshes: 28 },
-  lunar: { drawCalls: 140, triangles: 79_830, meshes: 45 },
-  // M11-10 / v19: meshes from buildCourse in this file (darwin-arm64); drawCalls / triangles are Chromium
-  // 1280x720 DPR 1, seed 127, start-grid frames recorded in each course's test header.
-  summit: { drawCalls: 126, triangles: 101_126, meshes: 32 },
-  chasm: { drawCalls: 130, triangles: 72_538, meshes: 34 },
-  velodrome: { drawCalls: 125, triangles: 94_122, meshes: 29 },
-  spire: { drawCalls: 133, triangles: 78_424, meshes: 47 },
-  // M12-34: Chromium darwin-arm64, 1280x720 DPR 1, seed 127, all ten grid frames,
-  // excluding the M12-06 box addition (+1 draw / +6_048 triangles), like the rows above.
-  aqueduct: { drawCalls: 128, triangles: 83_516, meshes: 33 },
+  meadow: { drawCalls: 166, triangles: 129_242, meshes: 35 },
+  canyon: { drawCalls: 180, triangles: 136_281, meshes: 48 },
+  snowpeak: { drawCalls: 166, triangles: 126_480, meshes: 35 },
+  neon: { drawCalls: 178, triangles: 122_062, meshes: 48 },
+  harbor: { drawCalls: 171, triangles: 121_554, meshes: 46 },
+  forest: { drawCalls: 170, triangles: 135_206, meshes: 39 },
+  volcano: { drawCalls: 171, triangles: 138_828, meshes: 38 },
+  skyline: { drawCalls: 176, triangles: 127_222, meshes: 46 },
+  dunes: { drawCalls: 167, triangles: 108_399, meshes: 35 },
+  garden: { drawCalls: 166, triangles: 128_580, meshes: 42 },
+  speedway: { drawCalls: 168, triangles: 101_012, meshes: 34 },
+  bayou: { drawCalls: 168, triangles: 98_397, meshes: 41 },
+  cavern: { drawCalls: 163, triangles: 101_599, meshes: 34 },
+  temple: { drawCalls: 177, triangles: 126_736, meshes: 46 },
+  serpentine: { drawCalls: 162, triangles: 131_666, meshes: 28 },
+  lunar: { drawCalls: 173, triangles: 106_789, meshes: 43 },
+  summit: { drawCalls: 163, triangles: 114_812, meshes: 33 },
+  chasm: { drawCalls: 165, triangles: 103_647, meshes: 34 },
+  velodrome: { drawCalls: 162, triangles: 130_870, meshes: 30 },
+  spire: { drawCalls: 169, triangles: 93_426, meshes: 45 },
+  aqueduct: { drawCalls: 166, triangles: 132_642, meshes: 34 },
 };
 
 // Only the browser's text drawing context is supplied. All three objects and
@@ -139,6 +115,68 @@ function hash(array: Float32Array): number {
   return result >>> 0;
 }
 
+it('fits a full-grid boost, aura, storm and explosion over each measured course baseline', () => {
+  const scene = new THREE.Scene();
+  const bursts = new ItemBurstSystem(scene);
+  const plasma = new KartPlasmaBatches(scene);
+  const effects = attachKartEffects(new THREE.Group());
+  plasma.register(effects);
+  for (const kart of createRace(127, { karts: 8 }).karts) {
+    kart.boostTime = kart.effects.auraTime = 1;
+    updateKartEffects(effects, kart, 0.1);
+    plasma.add(effects);
+    bursts.spawn('boost', kart.x, kart.y, kart.z);
+    if (kart.id) {
+      bursts.spawn('zap', kart.x, kart.y, kart.z);
+      bursts.spawn('hit', kart.x, kart.y, kart.z);
+    }
+  }
+  bursts.spawn('explosion', 0, 0, 0);
+  let draws = 0, triangles = 0;
+  for (const mesh of scene.children) {
+    if (!(mesh instanceof THREE.InstancedMesh) || !mesh.count) continue;
+    draws++;
+    triangles += mesh.count * (mesh.geometry.index?.count ?? mesh.geometry.getAttribute('position').count) / 3;
+  }
+  expect(draws).toBe(9);
+  for (const [id, baseline] of Object.entries(RENDER_BASELINE)) {
+    if (!baseline) continue;
+    expect(baseline.drawCalls + draws, id).toBeLessThanOrEqual(200);
+    expect(baseline.triangles + triangles, id).toBeLessThanOrEqual(60 * getTrack(id as TrackId).length + 30_000);
+  }
+  bursts.dispose();
+  disposeObjectTree(scene);
+  effects.flame.material.dispose();
+  effects.flameCore.material.dispose();
+});
+
+it.each([
+  ['neon', neon, ['road', 'neon:buildings']],
+  ['skyline', skyline, ['trunks']],
+  ['velodrome', velodrome, ['road']],
+  ['bayou', bayou, ['surface:pit']],
+  ['volcano', volcano, ['surface:pit']],
+] as const)('%s owns its theme overrides and releases shared maps once', (id, theme, names) => {
+  const get = vi.spyOn(CourseMaterials.prototype, 'get');
+  try {
+    const course = build(getTrack(id), theme);
+    const cached = get.mock.results.map(result => result.value);
+    const releases = [];
+    for (const name of names) {
+      const mesh = course.group.getObjectByName(name) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+      const material = mesh.material;
+      expect(cached).not.toContain(material);
+      expect(cached.some(base => base.map === material.map)).toBe(true);
+      releases.push(vi.spyOn(material, 'dispose'), vi.spyOn(material.map!, 'dispose'));
+    }
+    course.dispose();
+    course.dispose();
+    for (const release of releases) expect(release).toHaveBeenCalledOnce();
+  } finally {
+    get.mockRestore();
+  }
+});
+
 describe('banked roads and elevated decks', () => {
   it('preserves the no-deck synthetic fixture geometry and scenery buffers', () => {
     const track = buildTrack({ ...LEGACY_MEADOW, ...figureEightCourse(), decks: undefined });
@@ -157,8 +195,8 @@ describe('banked roads and elevated decks', () => {
       }
     });
     const signature = buffers.reduce((value, entry) => Math.imul(value ^ entry, 0x01000193) >>> 0, 0x811c9dc5);
-    // Measured before M5-09: includes ribbon indices/normals and all scenery instances.
-    expect(signature).toBe(3519052737);
+    // Includes tapered open-base posts, the folded rail profile and sculpted mountain normals.
+    expect(signature).toBe(2147658189);
   });
 
   it('returns a camera position copy without constructing a WebGL renderer', () => {
@@ -199,18 +237,8 @@ describe('banked roads and elevated decks', () => {
       }
     }
     const signature = buffers.reduce((value, entry) => Math.imul(value ^ entry, 0x01000193) >>> 0, 0x811c9dc5);
-    // M6-09 strict buffers, absent bankKeys, rounded to 0.0001 m before hashing:
-    // canyon 1753623716 -> 623313950: rim paint follows lip Y + 0.075 (the floor
-    // remains Y - 0.24), road/line clipping removes hole vertices and zero-width
-    // triangles; rails/posts/curbs stop at the pit; scenery checks its full footprint.
-    // Road vertices/indices 3418/10068 -> 3362/9984; right line vertices 3374 -> 3404;
-    // pit-rims 0 -> 36 vertices/90 indices. Curbs/rails 1536 -> 1531 each,
-    // posts 1536 -> 1534; rock instances 15 -> 14 (matrix hash 3976052981 -> 2257795301).
-    // neon 438666310 -> 1415205385: only island building transforms/count change (11 -> 9).
-    // Building matrix hash 2707146 -> 1767788015; its road/wall buffers are unchanged.
-    // MEADOW 4166068202 and SNOWPEAK 940168198 stay unchanged. The direct array
-    // comparisons below also retain the absent-bank versus zero-bank contract.
-    expect(signature).toBe({ meadow: 4166068202, canyon: 623313950, snowpeak: 940168198, neon: 1415205385 }[id]);
+    // Includes open-base posts, hollow cactus joints and varied beacon tower spacing.
+    expect(signature).toBe({ meadow: 2992588576, canyon: 1106651946, snowpeak: 1411715525, neon: 3779856844 }[id]);
     expect(after).toHaveLength(before.length);
     before.forEach((mesh, i) => {
       expect(after[i].geometry.getAttribute('position').array).toEqual(mesh.geometry.getAttribute('position').array);
@@ -292,7 +320,7 @@ describe('banked roads and elevated decks', () => {
     const { group } = build(track, meadow);
     const plain = build(buildTrack({ ...def, decks: undefined }), meadow);
     expect(meshCount(group)).toBe(meshCount(plain.group) + 2);
-    const deck = group.getObjectByName('decks') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
+    const deck = group.getObjectByName('decks') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
     expect(deck.castShadow).toBe(true);
     expect(deck.receiveShadow).toBe(true);
     expect(deck.material.color.getHex()).toBe(meadow.colors.road);
@@ -306,13 +334,13 @@ describe('banked roads and elevated decks', () => {
     expect(normalYs.some(y => Math.abs(y) < 0.01)).toBe(true);
     const cylinders: THREE.InstancedMesh[] = [];
     group.traverse(object => {
-      if (object instanceof THREE.InstancedMesh && object.geometry.type === 'CylinderGeometry'
+      if (object instanceof THREE.InstancedMesh && object.geometry.type === 'LatheGeometry'
         && object.name !== 'trunks') cylinders.push(object);
     });
     expect(cylinders).toHaveLength(1);
     const pillars = cylinders[0], matrix = new THREE.Matrix4();
     expect(pillars.name).toBe('deck-pillars');
-    expect((pillars.material as THREE.MeshLambertMaterial).color.getHex()).toBe(meadow.colors.post);
+    expect((pillars.material as THREE.MeshStandardMaterial).color.getHex()).toBe(meadow.colors.post);
     expect(pillars.castShadow).toBe(true);
     expect(pillars.receiveShadow).toBe(true);
     expect(pillars.count).toBeGreaterThan(0);
@@ -347,7 +375,7 @@ describe('banked roads and elevated decks', () => {
       }
     }
     const custom = { ...meadow, buildLandmarks() {}, buildProps(_track: Track, scene: THREE.Group) {
-      const props = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial(), 3);
+      const props = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial(), 3);
       [new THREE.Vector3(0, high.y + 1, 0), new THREE.Vector3(high.nx * 30, high.y + 1, high.nz * 30),
         new THREE.Vector3(400, 1, 400)].forEach((position, i) => {
         props.setMatrixAt(i, new THREE.Matrix4().makeTranslation(position));
@@ -390,8 +418,8 @@ describe('banked roads and elevated decks', () => {
       expect(Math.abs(offset)).toBeGreaterThan(widthAt(track, lower + along).wallHalfWidth + 0.45 - 1e-5);
       expect(matrix.elements[13] - matrix.elements[5] / 2).toBeCloseTo(-1.35, 5);
     }
-    expect((pillars.material as THREE.MeshLambertMaterial).color.getHex()).toBe(0x654321);
-    expect(((group.getObjectByName('decks') as THREE.Mesh).material as THREE.MeshLambertMaterial).color.getHex()).toBe(0x123456);
+    expect((pillars.material as THREE.MeshStandardMaterial).color.getHex()).toBe(0x654321);
+    expect(((group.getObjectByName('decks') as THREE.Mesh).material as THREE.MeshStandardMaterial).color.getHex()).toBe(0x123456);
     const ground = [-1, 1].map(side => group.getObjectByName(`ground:${side}`) as THREE.Mesh);
     const ray = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
     // Outside the deck cutout, retained terrain must also stay below a sunken
@@ -480,32 +508,140 @@ describe('banked roads and elevated decks', () => {
   });
 });
 
+describe('Phase 2A scenery', () => {
+  it.each([0x000000, 0x020202])('omits the horizon for inferred dark skies (%s)', skyTop => {
+    const { sky } = build(getTrack('meadow'), { ...meadow, sky: undefined, colors: { ...meadow.colors, skyTop } });
+    expect(sky.getObjectByName('course:horizon')).toBeUndefined();
+  });
+
+  it('keeps the volcano paving continuous and seats props in the rendered banks', () => {
+    const { group } = build(getTrack('volcano'), volcano);
+    const mesh = (name: string) => group.getObjectByName(name) as THREE.Mesh;
+    expect(mesh('decks').material).toBe(mesh('road').material);
+    const banks = [mesh('ground:-1'), mesh('ground:1')];
+    const ray = new THREE.Raycaster(undefined, new THREE.Vector3(0, -1, 0));
+    const matrix = new THREE.Matrix4();
+    for (const name of ['rocks', 'trunks', 'volcano:lava-columns', 'flowers']) {
+      const props = mesh(name) as THREE.InstancedMesh;
+      props.geometry.computeBoundingBox();
+      const bottom = props.geometry.boundingBox!.min.y;
+      expect(props.count).toBeGreaterThan(0);
+      for (let i = 0; i < props.count; i++) {
+        props.getMatrixAt(i, matrix);
+        ray.ray.origin.set(matrix.elements[12], 100, matrix.elements[14]);
+        const ground = ray.intersectObjects(banks)[0]?.point.y ?? -1.45;
+        expect(matrix.elements[13] + bottom * matrix.elements[5], name).toBeLessThanOrEqual(ground);
+      }
+    }
+  });
+
+  it.each([
+    ['meadow', meadow, 'meadow:field-arch'], ['forest', forest, 'forest:grove'],
+    ['garden', garden, 'garden:pavilion'], ['serpentine', serpentine, 'overlook'],
+    ['snowpeak', snowpeak, 'snowpeak:glacier'], ['summit', summit, 'summit:guides'],
+    ['canyon', canyon, 'canyon:natural-arch'], ['dunes', dunes, 'dunes:waystation'],
+    ['volcano', volcano, 'volcano:caldera'], ['chasm', chasm, 'chasm:buttes'],
+    ['harbor', harbor, 'harbor:boats'],
+  ] as const)('%s batches tinted landmarks off both road levels and releases resources once', (id, theme, name) => {
+    const track = getTrack(id);
+    const course = build(track, theme);
+    const mesh = course.group.getObjectByName(name) as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    expect(mesh).toBeInstanceOf(THREE.InstancedMesh);
+    expect(mesh.count).toBeGreaterThan(1);
+    expect(mesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(mesh.material.vertexColors).toBe(true);
+    const vertices = mesh.geometry.getAttribute('position');
+    for (const attribute of ['normal', 'color', 'uv']) {
+      const data = mesh.geometry.getAttribute(attribute);
+      expect(data.count).toBe(vertices.count);
+      expect(data.array.every(Number.isFinite)).toBe(true);
+    }
+    const road = new RoadIndex(track);
+    const matrix = new THREE.Matrix4(), v = new THREE.Vector3();
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, matrix);
+      let radius = 0;
+      for (let j = 0; j < vertices.count; j++) {
+        v.fromBufferAttribute(vertices, j).applyMatrix4(matrix);
+        radius = Math.max(radius, Math.hypot(v.x - matrix.elements[12], v.z - matrix.elements[14]));
+      }
+      for (const deck of [true, false]) {
+        expect(road.heightAt(matrix.elements[12], matrix.elements[14], deck, radius)).toBeUndefined();
+      }
+    }
+    const resources = new Set<{ addEventListener(type: 'dispose', callback: () => void): void }>();
+    let triangles = 0;
+    course.group.traverse(object => {
+      if (!(object instanceof THREE.Mesh)) return;
+      resources.add(object.geometry);
+      if (object instanceof THREE.InstancedMesh) resources.add(object);
+      for (const mat of Array.isArray(object.material) ? object.material : [object.material]) {
+        resources.add(mat);
+        for (const value of Object.values(mat)) if (value instanceof THREE.Texture) resources.add(value);
+      }
+      triangles += (object.geometry.index?.count ?? object.geometry.getAttribute('position').count) / 3
+        * (object instanceof THREE.InstancedMesh ? object.count : 1) * (object.castShadow ? 2 : 1);
+    });
+    // Additional static check before frustum compaction. Browser counters also include racers and effects.
+    expect(triangles).toBeLessThanOrEqual(60 * track.length + 30_000);
+    const counts = Array.from(resources, resource => {
+      const disposed = vi.fn();
+      resource.addEventListener('dispose', disposed);
+      return disposed;
+    });
+    course.dispose();
+    course.dispose();
+    for (const disposed of counts) expect(disposed).toHaveBeenCalledOnce();
+  });
+
+  it('overlaps consecutive rail spans on both sides of bends and straights', () => {
+    const track = getTrack('meadow');
+    const rails = build(track, meadow).group.getObjectByName('rails') as THREE.InstancedMesh;
+    const a = new THREE.Matrix4(), b = new THREE.Matrix4();
+    const start = new THREE.Vector3(), end = new THREE.Vector3(), axis = new THREE.Vector3();
+    let least = Infinity;
+    for (let i = 0; i < rails.count; i++) {
+      rails.getMatrixAt(i, a);
+      rails.getMatrixAt((i + 2) % rails.count, b);
+      axis.setFromMatrixPosition(b).sub(start.setFromMatrixPosition(a)).normalize();
+      end.set(0, 0, 0.5).applyMatrix4(a);
+      start.set(0, 0, -0.5).applyMatrix4(b);
+      least = Math.min(least, end.sub(start).dot(axis));
+    }
+    expect(least).toBeGreaterThan(0);
+  });
+});
+
 describe('MEADOW appearance regression', () => {
   it('pins layout 3 seed-127 instance transforms and colors, including distant scenery', () => {
     const { group } = build(getTrack('meadow'), meadow);
-    // M5-01: measured in node with the new layout and theme, retaining 384 ribbon divisions.
+    // Pin the linear tint buffers as well as per-instance colors and transforms.
     const golden = [
-      ['trunks', 240, 3605848358, undefined, 0x927050],
-      ['crowns', 240, 3266488595, 3039214731, 0x34a67b],
-      ['rocks', 72, 308681814, undefined, 0xa3b7a6],
-      ['flowers', 192, 4229755394, undefined, 0xffe97e],
-      ['peaks', 16, 2646345670, 3153255523, 0x75b99d],
-      ['clouds', 36, 3299357665, undefined, 0xf7fff0],
+      ['trunks', 240, 1271931216, undefined, 0x927050, 1915490757],
+      ['crowns', 240, 3137921069, 2025846097, 0xffffff, 1218715201],
+      ['rocks', 72, 3019604564, undefined, 0xa3b7a6, 867491314],
+      ['flowers', 192, 2828696889, undefined, 0xffffff, 3017395125],
+      ['peaks', 16, 1853909837, 3119649530, 0x75b99d, 1189649121],
+      ['meadow:field-arch', 2, 1623588292, undefined, 0xffffff, 2056605749],
+      ['meadow:fences', 16, 1489261867, undefined, 0xffffff, 2548479933],
     ] as const;
-    for (const [name, count, matrix, color, baseColor] of golden) {
-      const mesh = group.getObjectByName(name) as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
+    expect(group.getObjectByName('clouds')).toBeUndefined();
+    for (const [name, count, matrix, color, baseColor, tint] of golden) {
+      const mesh = group.getObjectByName(name) as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
       expect(mesh).toBeInstanceOf(THREE.InstancedMesh);
       expect(mesh.count, name).toBe(count);
       expect(hash(mesh.instanceMatrix.array as Float32Array), name).toBe(matrix);
       expect(mesh.instanceColor ? hash(mesh.instanceColor.array as Float32Array) : undefined, name).toBe(color);
       expect(mesh.material.color.getHex(), name).toBe(baseColor);
+      expect(mesh.material.vertexColors, name).toBe(true);
+      expect(hash(Float32Array.from(mesh.geometry.getAttribute('color').array)), name).toBe(tint);
     }
   });
 
   it('preserves road, curbs, lighting, sky and fog colors', () => {
     const { group, sky } = build(getTrack('meadow'), meadow);
-    const ribbons = group.children.filter((object): object is THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> =>
-      object instanceof THREE.Mesh && object.geometry.type === 'BufferGeometry');
+    const ribbons = group.children.filter((object): object is THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> =>
+      object instanceof THREE.Mesh && /^(road$|shoulder:|ground:|line:|surface:)/.test(object.name));
     expect(ribbons.map(mesh => mesh.material.color.getHex())).toEqual([
       0x596d73, 0x98cf64, 0x82c767, 0xf8f6d8, 0x98cf64, 0x82c767, 0xf8f6d8,
       0x99683f, 0xffbe62,
@@ -518,8 +654,8 @@ describe('MEADOW appearance regression', () => {
       sun: { color: 0xfff1d4, intensity: 2.25, position: [70, 100, 40], offset: [55, 85, 35] },
     });
     const skyMaterial = sky.material as THREE.ShaderMaterial;
-    expect(skyMaterial.uniforms.top.value.getHex()).toBe(0x51b8ed);
-    expect(skyMaterial.uniforms.bottom.value.getHex()).toBe(0xdff4ee);
+    expect(skyMaterial.uniforms.top.value.getHex()).toBe(0x299dec);
+    expect(skyMaterial.uniforms.bottom.value.getHex()).toBe(0x9cdefd);
     const road = ribbons[0].geometry.getAttribute('position');
     // 384 divisions plus exact samples, width/bank keys and surface boundaries.
     expect(road.count).toBe(3356);
@@ -548,7 +684,7 @@ describe('track-driven surfaces', () => {
     });
     const { group } = build(track, meadow);
     for (const zone of track.def.surfaces) {
-      const surface = group.getObjectByName(`surface:${zone.kind}`) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
+      const surface = group.getObjectByName(`surface:${zone.kind}`) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
       expect(surface.material.color.getHex()).toBe(meadow.colors.surfaces[zone.kind]);
       expect(surface.material.color.getHex()).not.toBe(meadow.colors.road);
       const positions = surface.geometry.getAttribute('position');
@@ -780,7 +916,7 @@ describe('variable widths and batched barriers', () => {
     const decals = group.children.filter((o): o is THREE.Mesh => o instanceof THREE.Mesh && o.name.startsWith('surface:'));
     expect(decals.map(o => o.name).sort()).toEqual(['surface:dirt', 'surface:ice']);
     for (const decal of decals) {
-      const mat = decal.material as THREE.MeshLambertMaterial;
+      const mat = decal.material as THREE.MeshStandardMaterial;
       expect(mat.polygonOffset).toBe(true);
       expect(mat.polygonOffsetFactor).toBe(-1);
       const zones = track.def.surfaces.filter(z => `surface:${z.kind}` === decal.name);
@@ -903,7 +1039,7 @@ describe('variable widths and batched barriers', () => {
     expect([counts('temple:mossColumns'), counts('temple:arches'), counts('temple:vines')]).toEqual([24, 18, 40]);
   });
 
-  it('aqueduct pins ochre stone, turquoise water and two instanced scenery batches', () => {
+  it('aqueduct pins ochre stone, turquoise water and linked four-span arcades', () => {
     expect(RENDER_BASELINE.aqueduct!.drawCalls).toBeLessThanOrEqual(Math.max(...Object.entries(RENDER_BASELINE)
       .filter(([id]) => id !== 'aqueduct').map(([, baseline]) => baseline!.drawCalls)));
     expect([aqueduct.colors.ground, aqueduct.colors.road, aqueduct.colors.deck, aqueduct.fog.color])
@@ -912,11 +1048,19 @@ describe('variable widths and batched barriers', () => {
     const { group } = build(track, aqueduct);
     const arches = group.getObjectByName('aqueduct:arches') as THREE.InstancedMesh;
     const water = group.getObjectByName('aqueduct:water') as THREE.InstancedMesh;
+    expect(water.instanceMatrix.array).toEqual(arches.instanceMatrix.array);
+    const end = new THREE.Vector3(), start = new THREE.Vector3(), pose = new THREE.Matrix4();
+    for (let i = 0; i < water.count; i++) {
+      water.getMatrixAt(i, pose);
+      start.set(0, 11.07, -6).applyMatrix4(pose);
+      if (i % 4) expect(start.distanceTo(end)).toBeLessThan(0.0001);
+      end.set(0, 11.07, 6).applyMatrix4(pose);
+    }
     const index = new RoadIndex(track), matrix = new THREE.Matrix4(), position = new THREE.Vector3();
     for (const [mesh, color] of [[arches, 0xc49b5d], [water, 0x328e9b]] as const) {
       expect(mesh.count).toBe(24);
-      expect(mesh.material).toBeInstanceOf(THREE.MeshLambertMaterial);
-      expect((mesh.material as THREE.MeshLambertMaterial).color.getHex()).toBe(color);
+      expect(mesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+      expect((mesh.material as THREE.MeshStandardMaterial).color.getHex()).toBe(color);
       expect(mesh.instanceColor).toBeNull();
       expect(Array.isArray(mesh.material)).toBe(false);
       for (let i = 0; i < mesh.count; i++) {
@@ -940,10 +1084,10 @@ describe('variable widths and batched barriers', () => {
     expect(index.heightAt(high.x, high.z, false)).toBeCloseTo(low.y, 8);
     expect(index.heightAt(high.x, high.z, true, 0, high.y - 0.6)).toBeUndefined();
     const { group } = build(track, aqueduct);
-    const deck = group.getObjectByName('decks') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
-    const road = group.getObjectByName('road') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
+    const deck = group.getObjectByName('decks') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    const road = group.getObjectByName('road') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
     expect([road.material.color.getHex(), deck.material.color.getHex()]).toEqual([0x9a805a, 0xd8b878]);
-    expect(group.children.filter(child => child.name.startsWith('aqueduct:'))).toHaveLength(4);
+    expect(group.children.filter(child => child.name.startsWith('aqueduct:'))).toHaveLength(5);
     const span = track.def.decks![0];
     for (const side of [-1, 1]) {
       const edge = group.getObjectByName(`aqueduct:fall-edge:${side}`) as THREE.Mesh;
@@ -1039,6 +1183,42 @@ describe('variable widths and batched barriers', () => {
     // Tripwire: every course needs measured, non-null render values (no pending rows).
     for (const value of Object.values(baseline)) expect(Number.isInteger(value) && value > 0, `${id} ${value}`).toBe(true);
     expect(meshCount(course.group)).toBe(baseline.meshes);
+    const markers = course.group.getObjectByName('corner:markers') as THREE.InstancedMesh;
+    expect(markers.count).toBeGreaterThan(0);
+    const road = new RoadIndex(track);
+    const point = new THREE.Vector3();
+    course.group.updateMatrixWorld();
+    for (const name of ['grid:grandstand', 'grid:control', 'grid:pennants']) {
+      const mesh = course.group.getObjectByName(name) as THREE.Mesh | undefined;
+      if (id === 'skyline' && name === 'grid:pennants') {
+        expect(mesh).toBeInstanceOf(THREE.Mesh);
+        const vertices = mesh!.geometry.getAttribute('position');
+        const sockets = new Set<string>();
+        for (let j = 0; j < vertices.count; j++) {
+          point.fromBufferAttribute(vertices, j);
+          const { distance, offset } = projectToTrack(track, point.x, point.z);
+          const half = widthAt(track, distance).wallHalfWidth;
+          expect(Math.abs(offset)).toBeGreaterThan(half - 0.2);
+          if (point.y < sampleTrack(track, distance).y + 0.3)
+            sockets.add(`${Math.sign(offset)}:${Math.round(distance > track.length / 2 ? distance - track.length : distance)}`);
+        }
+        expect(sockets.size).toBe(14);
+        continue;
+      }
+      if (theme.terrain || id === 'cavern' || id === 'velodrome') {
+        expect(mesh).toBeUndefined();
+        continue;
+      }
+      expect(mesh).toBeInstanceOf(THREE.Mesh);
+      const vertices = mesh!.geometry.getAttribute('position');
+      let clear = true;
+      for (let j = 0; j < vertices.count && clear; j++) {
+        point.fromBufferAttribute(vertices, j).applyMatrix4(mesh!.matrixWorld);
+        clear = road.heightAt(point.x, point.z, false, 0.35) === undefined
+          && road.heightAt(point.x, point.z, true, 0.35) === undefined;
+      }
+      expect(clear, name).toBe(true);
+    }
     expect(course.group.getObjectByName('motion')!.children).toHaveLength(motionMeshes);
   });
 });
@@ -1102,7 +1282,7 @@ describe('moving bands and spin floors', () => {
     motionGroup.children.forEach(object => {
       expect(object).toBeInstanceOf(THREE.Mesh);
       expect(object).not.toBeInstanceOf(THREE.InstancedMesh);
-      const mesh = object as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
+      const mesh = object as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
       expect(Array.isArray(mesh.material)).toBe(false);
       expect(mesh.castShadow).toBe(false);
       expect(mesh.material.emissiveIntensity).toBeGreaterThan(0);
@@ -1112,9 +1292,9 @@ describe('moving bands and spin floors', () => {
       const point = sampleTrack(track, (barrier.from + barrier.to) / 2);
       expect(mesh.position.z).toBeCloseTo(point.z + point.nz * barrierCenterAt(barrier, 0), 6);
       expect(mesh.scale.x).toBeCloseTo(barrierHalfWidthAt(barrier, 0), 6);
-      expect((mesh.material as THREE.MeshLambertMaterial).emissive.getHex()).toBe(meadow.colors.barrier ?? meadow.colors.post);
+      expect((mesh.material as THREE.MeshStandardMaterial).emissive.getHex()).toBe(meadow.colors.barrier ?? meadow.colors.post);
     });
-    const disc = motionGroup.getObjectByName('motion:spin:0') as THREE.Mesh<THREE.CircleGeometry, THREE.MeshLambertMaterial>;
+    const disc = motionGroup.getObjectByName('motion:spin:0') as THREE.Mesh<THREE.CircleGeometry, THREE.MeshStandardMaterial>;
     expect(disc.material.emissive.getHex()).toBe(meadow.colors.surfaces.spin);
     expect(disc.material.map).toBeInstanceOf(THREE.DataTexture);
     expect(disc.material.emissiveMap).toBe(disc.material.map);
@@ -1130,8 +1310,8 @@ describe('moving bands and spin floors', () => {
     const course = build(track, neon);
     const batch = course.group.getObjectByName('barriers:block') as THREE.InstancedMesh;
     expect(batch.count).toBe(1);
-    const band = course.group.getObjectByName('motion:barrier:0') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
-    const disc = course.group.getObjectByName('motion:spin:0') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
+    const band = course.group.getObjectByName('motion:barrier:0') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    const disc = course.group.getObjectByName('motion:spin:0') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
     expect(band.material.emissive.getHex()).toBe(neon.colors.motionBarrier);
     expect(disc.material.emissive.getHex()).toBe(neon.colors.motionSpin);
   });
@@ -1154,7 +1334,7 @@ describe('moving bands and spin floors', () => {
       if (object instanceof THREE.Mesh) geometries.get(object, object.geometry);
     });
     motionGroup.children.forEach(object => {
-      const mesh = object as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
+      const mesh = object as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
       resources.add(mesh.geometry).add(mesh.material);
       if (mesh.material.map) resources.add(mesh.material.map);
     });
@@ -1279,7 +1459,7 @@ describe('island splits', () => {
     const track = islandTrack(scenery);
     const barrier = track.def.barriers![0];
     const { group } = build(track, canyon);
-    const ribbon = group.getObjectByName('islands') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
+    const ribbon = group.getObjectByName('islands') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
     expect(ribbon.material.color.getHex()).toBe(canyon.colors.ground);
     const vertices = ribbon.geometry.getAttribute('position');
     for (let i = 0; i < vertices.count; i++) {
@@ -1345,7 +1525,7 @@ describe('island splits', () => {
     const { group } = build(track, canyon);
     const decals = group.children.filter(o => o.name.startsWith('surface:'));
     expect(decals.map(o => o.name).sort()).toEqual(['surface:dirt', 'surface:ice', 'surface:pit']);
-    const pit = group.getObjectByName('surface:pit') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
+    const pit = group.getObjectByName('surface:pit') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
     expect(pit.material.color.getHex()).toBe(canyon.colors.surfaces.pit);
     const vertices = pit.geometry.getAttribute('position');
     for (let i = 0; i < vertices.count; i++) expect(vertices.getY(i)).toBeCloseTo(0.06 - 0.3, 4);
@@ -1508,7 +1688,10 @@ describe('course resource ownership', () => {
         }
       });
       expect(geometries.size).toBeGreaterThan(20);
-      expect(textures.size).toBe(4 + theme.signFractions.length); // Banner, chevrons, two lane signs, morph texture.
+      // Meadow adds mountain rock, and Snowpeak adds both mountain rock and summit ice.
+      const sets = { meadow: 9, canyon: 8, snowpeak: 10, neon: 9, aqueduct: 9 }[id];
+      expect(textures.size).toBe(sets * 3 + 2); // One shared atlas and one morph texture.
+      expect([...textures].filter(t => t instanceof THREE.CanvasTexture)).toHaveLength(1);
       for (const name of ['islands', `island-scenery:${iteration === 0 ? 'rock' : 'building'}`,
         'lane-sign:0:0', 'lane-sign:0:1', 'surface:pit']) {
         const mesh = course.group.getObjectByName(name) as THREE.Mesh;
@@ -1519,13 +1702,16 @@ describe('course resource ownership', () => {
       const initialGeometries = geometries.size;
       geometries.forEach(geometry => geometry.addEventListener('dispose', () => { geometries.delete(geometry); geometryDisposals++; }));
       materials.forEach(mat => mat.addEventListener('dispose', () => materials.delete(mat)));
-      textures.forEach(texture => texture.addEventListener('dispose', () => textures.delete(texture)));
+      let textureDisposals = 0;
+      const initialTextures = textures.size;
+      textures.forEach(texture => texture.addEventListener('dispose', () => { textures.delete(texture); textureDisposals++; }));
       instances.forEach(mesh => mesh.addEventListener('dispose', () => instances.delete(mesh)));
       course.dispose();
       course.dispose();
       expect(geometries.size).toBe(0);
       expect(materials.size).toBe(0);
       expect(textures.size).toBe(0);
+      expect(textureDisposals).toBe(initialTextures);
       expect(instances.size).toBe(0);
       expect(geometryDisposals).toBe(initialGeometries);
       expect(course.group.children).toHaveLength(0);
@@ -1604,4 +1790,132 @@ describe('fall zones stay open', () => {
     }
     expect(checked).toBeGreaterThan(1000);
   });
+});
+
+describe('Phase 1 course finishes', () => {
+  it('keeps signed lateral UVs at pit cuts and an integer station repeat at the lap seam', () => {
+    const track = islandTrack();
+    const { group } = build(track, meadow);
+    const road = group.getObjectByName('road') as THREE.Mesh;
+    const uv = road.geometry.getAttribute('uv');
+    const positions = road.geometry.getAttribute('position');
+    const repeats = Math.round(track.length / 5);
+    let pitEdge = false, seam = false;
+    for (let i = 0; i < uv.count; i++) {
+      const station = uv.getY(i) / repeats * track.length;
+      const point = sampleTrack(track, station);
+      const offset = (uv.getX(i) - 0.5) * 5;
+      expect(positions.getX(i)).toBeCloseTo(point.x + point.nx * offset, 2);
+      expect(positions.getZ(i)).toBeCloseTo(point.z + point.nz * offset, 2);
+      if (Math.abs(offset - 7) < 1e-4 && station > 145 && station < 155) pitEdge = true;
+      if (uv.getY(i) === repeats) seam = true;
+    }
+    expect(pitEdge && seam).toBe(true);
+  });
+
+  it('maps clipped terrain in world space and uses packed, shared PBR maps', () => {
+    const { group } = build(getTrack('aqueduct'), aqueduct);
+    for (const name of ['road', 'ground:1', 'ground:-1', 'line:1', 'shoulder:-1', 'decks', 'deck-pillars',
+      'rails', 'posts', 'curbs']) {
+      const { geometry, material } = group.getObjectByName(name) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+      expect(material).toBeInstanceOf(THREE.MeshStandardMaterial);
+      expect(material.map).toBeInstanceOf(THREE.DataTexture);
+      expect(material.map!.colorSpace).toBe(THREE.SRGBColorSpace);
+      expect(material.normalMap!.colorSpace).toBe(THREE.NoColorSpace);
+      expect(material.roughnessMap).toBe(material.metalnessMap);
+      expect(material.roughnessMap!.generateMipmaps).toBe(true);
+      const p = geometry.getAttribute('position'), uv = geometry.getAttribute('uv');
+      expect(uv.count).toBe(p.count);
+      expect(uv.array.every(Number.isFinite)).toBe(true);
+      if (name.startsWith('ground:')) for (let i = 0; i < p.count; i++) {
+        expect(uv.getX(i)).toBeCloseTo(p.getX(i) / 9, 4);
+        expect(uv.getY(i)).toBeCloseTo(p.getZ(i) / 9, 4);
+      }
+    }
+  });
+
+  it('freezes clouds independently of simulation time and aligns the key light', () => {
+    const course = build(motionTrack(), meadow);
+    const { uniforms } = course.sky.material as THREE.ShaderMaterial;
+    expect(uniforms.keyDir.value).toEqual(new THREE.Vector3(...meadow.lighting.sun.offset).normalize());
+    course.update(1, false, 7);
+    course.update(3, true, 9);
+    expect(uniforms.time.value).toBe(7);
+    expect(course.group.getObjectByName('motion:spin:0')!.rotation.y).toBe(2.25);
+    expect((build(getTrack('neon'), neon).sky.material as THREE.ShaderMaterial).defines).toHaveProperty('STAR_FIELD');
+  });
+});
+
+describe('Phase 2B landmarks', () => {
+  it.each([
+    ['meadow', meadow, 'grid:grandstand'], ['forest', forest, 'grid:control'],
+    ['garden', garden, 'grid:pennants'], ['serpentine', serpentine, 'corner:markers'],
+    ['snowpeak', snowpeak, 'snowpeak:mountains'], ['summit', summit, 'summit:snowcaps'],
+    ['canyon', canyon, 'grid:grandstand'], ['dunes', dunes, 'grid:control'],
+    ['volcano', volcano, 'volcano:caldera'], ['chasm', chasm, 'grid:grandstand'],
+    ['harbor', harbor, 'grid:pennants'],
+    ['neon', neon, 'neon:buildings'], ['skyline', skyline, 'trunks'],
+    ['bayou', bayou, 'bayou:boathouse'], ['temple', temple, 'temple:pyramids'],
+    ['cavern', cavern, 'cavern:geodes'], ['aqueduct', aqueduct, 'aqueduct:arches'],
+    ['speedway', speedway, 'speedway:canopies'], ['velodrome', velodrome, 'velodrome:bowl'],
+    ['spire', spire, 'spire:crown'], ['lunar', lunar, 'lunar:habitat-rib'],
+  ] as const)('%s builds sculpted landmarks without a DOM and releases all attached resources once', (id, theme, name) => {
+    const original = document;
+    vi.stubGlobal('document', undefined);
+    try {
+      const course = build(getTrack(id), theme);
+      const mesh = course.group.getObjectByName(name) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+      expect(mesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+      expect(mesh.geometry.getAttribute('position').count).toBeGreaterThan(36);
+      if (mesh instanceof THREE.InstancedMesh) expect(mesh.count).toBeGreaterThan(0);
+      if (id === 'neon' || id === 'skyline') {
+        expect(mesh.material.emissiveMap).toBeInstanceOf(THREE.DataTexture);
+        expect(mesh.material.emissiveMap!.colorSpace).toBe(THREE.SRGBColorSpace);
+        expect(mesh.material.normalMap).toBeInstanceOf(THREE.DataTexture);
+      }
+      if (id === 'lunar') expect(course.group.getObjectByName('lunar:earth')!.parent).toBe(course.sky);
+      const resources = new Set<{ addEventListener(type: 'dispose', listener: () => void): void }>();
+      course.group.traverse(object => {
+        if (!(object instanceof THREE.Mesh)) return;
+        resources.add(object.geometry);
+        if (object instanceof THREE.InstancedMesh) {
+          resources.add(object);
+          if (object.morphTexture) resources.add(object.morphTexture);
+        }
+        for (const mat of Array.isArray(object.material) ? object.material : [object.material]) {
+          resources.add(mat);
+          for (const value of Object.values(mat)) if (value instanceof THREE.Texture) resources.add(value);
+        }
+      });
+      const counts = Array.from(resources, resource => {
+        let calls = 0;
+        resource.addEventListener('dispose', () => calls++);
+        return () => calls;
+      });
+      course.dispose();
+      course.dispose();
+      expect(counts.every(count => count() === 1)).toBe(true);
+    } finally {
+      vi.stubGlobal('document', original);
+    }
+  });
+});
+
+it.each([
+  ['volcano', volcano, 'surface:pit', 'lava'],
+  ['bayou', bayou, 'surface:pit', 'water'],
+  ['speedway', speedway, 'surface:boost', 'boost'],
+] as const)('%s keeps the surface clock through theme overrides and freezes with reduced motion', (id, theme, name, finish) => {
+  const course = build(getTrack(id), theme);
+  const mesh = course.group.getObjectByName(name) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  const material = mesh.material;
+  const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  expect(material.customProgramCacheKey()).toBe('flow:' + finish);
+  if (finish === 'lava') expect(material.emissiveIntensity).toBe(2.6);
+  expect(shader.fragmentShader).toContain('courseTime');
+  course.update(1, false, 4);
+  expect(shader.uniforms.courseTime.value).toBe(4);
+  course.update(2, true, 5);
+  expect(shader.uniforms.courseTime.value).toBe(4);
 });

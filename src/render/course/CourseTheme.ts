@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import type { CourseMaterials } from './courseMaterials';
 import type { Track } from '../../sim';
 
 export type AtmosphereKind =
@@ -50,7 +51,11 @@ export interface CourseTheme {
     readonly dust?: number;
   };
   readonly fog: { readonly color: number; readonly near: number; readonly far: number };
+  readonly terrain?: 'suspended' | 'plaza';
+  readonly sky?: { readonly preset: 'day' | 'dusk' | 'night' | 'space' | 'cave' };
   readonly lighting: {
+    readonly exposure?: number;
+    readonly environmentIntensity?: number;
     readonly hemisphere: { readonly sky: number; readonly ground: number; readonly intensity: number };
     readonly sun: {
       readonly color: number;
@@ -62,6 +67,6 @@ export interface CourseTheme {
   readonly signFractions: readonly number[];
   readonly budget: SceneryBudget;
   readonly atmosphere?: AtmosphereSpec;
-  buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): void;
-  buildLandmarks(track: Track, scene: THREE.Group): void;
+  buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget, materials?: CourseMaterials): void;
+  buildLandmarks(track: Track, scene: THREE.Group, materials?: CourseMaterials): void;
 }

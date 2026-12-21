@@ -1,20 +1,24 @@
+import * as kit from '../sceneryGeometry';
+import { anchors } from '../sceneryPlacement';
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { bake, bakeGeometry, tint } from '../../geometryBatch';
+import { CourseMaterials } from '../courseMaterials';
 import { projectToTrack, sampleTrack } from '../../../sim';
 import type { Track } from '../../../sim';
 import { widthAt } from '../../../sim/corridor';
 import { FOREST_LENGTH } from '../../../sim/tracks/forest';
 import type { SceneryBudget } from '../CourseTheme';
 import type { CourseTheme } from '../buildCourse';
-import { material, terrainHeight } from '../buildCourse';
+import { terrainHeight } from '../buildCourse';
 
 export const forestPalette = {
   canopy: 0x1e4a2a, moss: 0x5c8a3a, trunk: 0x4a3426, fog: 0x3b5a3f, accent: 0xe0583f,
 } as const;
 
 export const forest: CourseTheme = {
+  sky: { preset: 'day' },
   colors: {
-    sky: 0x87a78b, skyTop: 0x526f59, skyBottom: 0xb2c7a3,
+    sky: 0x87a78b, skyTop: 0x568680, skyBottom: 0xb2c7a3,
     ground: forestPalette.moss, road: 0x536451, shoulder: 0x688449, line: 0xf2ecc4,
     curb: [forestPalette.accent, 0xeee5b8], rail: 0xb2bb85, post: forestPalette.trunk,
     deck: 0x72513a, pillar: forestPalette.trunk, dash: 0xc1c69c,
@@ -54,21 +58,14 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
     return undefined;
   };
   const batch = (name: string, geometry: THREE.BufferGeometry, color: number, count: number) => {
-    const mesh = new THREE.InstancedMesh(geometry, material(color), count);
+    const mesh = new THREE.InstancedMesh(geometry, geometry.hasAttribute('color')
+      ? kit.finish(color, name === 'trunks' ? 0.54 : 0.88) : new THREE.MeshStandardMaterial({ color }), count);
     mesh.name = `forest:${name}`;
     scene.add(mesh);
     return mesh;
   };
-  // Forked trunks and broad rounded crowns replace MEADOW's conifers.
-  const parts = [new THREE.CylinderGeometry(0.35, 0.65, 7, 7).translate(0, 3.5, 0)];
-  for (const side of [-1, 1]) {
-    parts.push(new THREE.CylinderGeometry(0.15, 0.3, 3.6, 5)
-      .rotateZ(side * 0.6).translate(side * -0.9, 6.3, 0));
-  }
-  const trunkGeometry = mergeGeometries(parts)!;
-  parts.forEach(part => part.dispose());
-  const trunks = batch('trunks', trunkGeometry, forestPalette.trunk, budget.trees);
-  const crowns = batch('crowns', new THREE.IcosahedronGeometry(3.4, 1), forestPalette.canopy, budget.trees);
+  const trunks = batch('trunks', kit.trunk(7).scale(1.5,1,1.5), forestPalette.trunk, budget.trees);
+  const crowns = batch('crowns', kit.crown(), 0xffffff, budget.trees);
   let trees = 0;
   for (let i = 0; i < budget.trees; i++) {
     const scale = 0.85 + random() * 0.55;
@@ -83,11 +80,11 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
     transform.scale.set(scale * 1.4, scale * 0.9, scale * 1.15);
     transform.updateMatrix();
     crowns.setMatrixAt(trees, transform.matrix);
-    crowns.setColorAt(trees++, new THREE.Color().setHSL(0.28 + random() * 0.08, 0.38, 0.22 + random() * 0.12));
+    crowns.setColorAt(trees++, new THREE.Color().setHSL(0.28 + random() * 0.08, 0.52, 0.23 + random() * 0.14));
   }
   trunks.count = crowns.count = trees;
 
-  const rocks = batch('moss-rocks', new THREE.DodecahedronGeometry(1, 0), forestPalette.moss, Math.ceil(budget.rocks / 2));
+  const rocks = batch('moss-rocks', kit.boulder(), forestPalette.moss, Math.ceil(budget.rocks / 2));
   const stumps = batch('stumps', new THREE.CylinderGeometry(0.8, 1, 1.1, 9), 0x735238, Math.floor(budget.rocks / 2));
   for (const mesh of [rocks, stumps]) {
     let kept = 0;
@@ -107,19 +104,7 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
   const mushroomCount = Math.ceil(budget.flowers / 2);
   const stems = batch('mushroom-stems', new THREE.CylinderGeometry(0.09, 0.14, 0.5, 5), 0xf1e8cb, mushroomCount);
   const caps = batch('mushrooms', new THREE.SphereGeometry(0.45, 8, 3, 0, Math.PI * 2, 0, Math.PI / 2), forestPalette.accent, mushroomCount);
-  // Six pairs of pointed leaflets make each low-poly fern readable from the chase camera.
-  const leaves: number[] = [];
-  for (let i = 0; i < 6; i++) {
-    const angle = i * Math.PI / 3;
-    const x = Math.cos(angle), z = Math.sin(angle);
-    leaves.push(0, 0, 0, x * 0.55 - z * 0.18, 0.38, z * 0.55 + x * 0.18, x, 0.2, z,
-      0, 0, 0, x, 0.2, z, x * 0.55 + z * 0.18, 0.38, z * 0.55 - x * 0.18);
-  }
-  const fernGeometry = new THREE.BufferGeometry();
-  fernGeometry.setAttribute('position', new THREE.Float32BufferAttribute(leaves, 3));
-  fernGeometry.computeVertexNormals();
-  const ferns = batch('ferns', fernGeometry, 0x82aa4f, Math.floor(budget.flowers / 2));
-  (ferns.material as THREE.Material).side = THREE.DoubleSide;
+  const ferns = batch('ferns', kit.fan(), 0xdaffaf, Math.floor(budget.flowers / 2));
   let mushrooms = 0;
   for (let i = 0; i < mushroomCount; i++) {
     const p = position(0.6);
@@ -147,11 +132,17 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
   ferns.count = fernCount;
 }
 
-function buildLandmarks(track: Track, scene: THREE.Group): void {
+function buildLandmarks(track: Track, scene: THREE.Group, materials = new CourseMaterials()): void {
+  const grove = bakeGeometry([
+    tint(kit.trunk(7), forestPalette.trunk), tint(kit.crown().translate(0, 7, 0), 0x528242),
+  ]);
+  anchors(track, scene, 'forest:grove', grove, [48, 57, 66, 75, 84], 1, 6, 1.35).castShadow = true;
   for (const span of track.def.decks ?? []) {
     // Transverse logs sit inside the existing slab, with their crowns flush to its surface.
     const count = Math.ceil((span.to - span.from) / 0.8);
-    const log = new THREE.CylinderGeometry(0.4, 0.4, 1, 6);
+    const log = bakeGeometry([tint(new THREE.CylinderGeometry(0.39,0.39,0.98,7),0x845438),
+      ...[-1,1].map(side => tint(new THREE.CylinderGeometry(0.31,0.31,0.012,7)
+        .translate(0,side*0.494,0),0xd9a66c))]);
     const transform = new THREE.Object3D();
     const parts = Array.from({ length: count }, (_, i) => {
       const p = sampleTrack(track, span.from + (i + 0.5) * (span.to - span.from) / count);
@@ -162,17 +153,15 @@ function buildLandmarks(track: Track, scene: THREE.Group): void {
       return log.clone().applyMatrix4(transform.matrix);
     });
     // Static deck geometry survives the lower-lane scenery-instance clearance pass.
-    const geometry = mergeGeometries(parts)!;
-    parts.forEach(part => part.dispose());
+    const bridge = bake(parts, materials.get('wood', 0xffffff, THREE.FrontSide, true));
     log.dispose();
-    const bridge = new THREE.Mesh(geometry, material(0x805c3c));
     bridge.name = 'forest:log-bridge';
     scene.add(bridge);
   }
   for (const jump of track.def.surfaces.filter(zone => zone.kind === 'jump')) {
     const p = sampleTrack(track, jump.to + 5);
     // A shallow creek continues beside both shoulders; the jump keeps the main racing corridor.
-    const creek = new THREE.Mesh(new THREE.BoxGeometry(70, 0.12, 4), material(0x679e99));
+    const creek = new THREE.Mesh(new THREE.BoxGeometry(70, 0.12, 4), materials.get('water', 0x439ca1));
     creek.position.set(p.x, p.y - 0.65, p.z);
     creek.rotation.y = Math.atan2(p.tx, p.tz);
     creek.name = 'forest:creek';

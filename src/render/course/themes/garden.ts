@@ -1,11 +1,13 @@
+import * as kit from '../sceneryGeometry';
+import { anchors } from '../sceneryPlacement';
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { bake } from '../../geometryBatch';
 import { sampleTrack } from '../../../sim/track';
 import type { Track } from '../../../sim/types';
 import { widthAt } from '../../../sim/corridor';
 import type { SceneryBudget } from '../CourseTheme';
 import type { CourseTheme } from '../buildCourse';
-import { material, terrainHeight } from '../buildCourse';
+import { terrainHeight } from '../buildCourse';
 
 export const gardenPalette = {
   blossom: 0xf2a7bd, white: 0xfff8fa, limestone: 0xb9bdb1,
@@ -13,8 +15,9 @@ export const gardenPalette = {
 } as const;
 
 export const garden: CourseTheme = {
+  sky: { preset: 'day' },
   colors: {
-    sky: 0xeaf1ed, skyTop: 0xc6dfe8, skyBottom: gardenPalette.white,
+    sky: 0xeaf1ed, skyTop: 0x92c9e7, skyBottom: gardenPalette.white,
     ground: gardenPalette.moss, road: 0x81877e, shoulder: gardenPalette.limestone,
     line: gardenPalette.white, curb: [gardenPalette.blossom, gardenPalette.white],
     rail: gardenPalette.limestone, post: gardenPalette.wood, dash: 0xdce1d5,
@@ -34,13 +37,16 @@ export const garden: CourseTheme = {
   budget: { trees: 100, rocks: 48, flowers: 140 },
   atmosphere: { kind: 'petals', color: 0xffc4db, secondaryColor: 0xffe6f0, count: 150, size: 0.56, fallSpeed: 1.4, driftSpeed: 1.8, opacity: 0.82 },
   buildProps,
-  buildLandmarks(_track, scene) {
-    const island = scene.getObjectByName('islands') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
+  buildLandmarks(track, scene) {
+    anchors(track, scene, 'garden:pavilion', kit.shelter(true), [108, track.length * 0.59], -1, 12, 1.65);
+    if (!scene.getObjectByName('islands')) return;
+    const island = scene.getObjectByName('islands') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
     island.material.color.setHex(gardenPalette.limestone);
     // Keep the shared island placement and collision footprint, replacing the
     // boulder silhouette with stone bases, lantern chambers and pagoda caps.
     const stones = scene.getObjectByName('island-scenery:rock') as THREE.InstancedMesh;
-    const lantern = lanternGeometry();
+    if (!stones?.count) return;
+    const lantern = kit.stoneLantern();
     lantern.scale(0.5, 1 / 3, 0.5);
     lantern.translate(0, -0.5, 0);
     const matrix = new THREE.Matrix4();
@@ -49,7 +55,10 @@ export const garden: CourseTheme = {
       stones.getMatrixAt(i, matrix);
       parts.push(lantern.clone().applyMatrix4(matrix));
     }
-    const lanterns = new THREE.Mesh(mergeGeometries(parts)!, stones.material);
+    const stone = stones.material as THREE.MeshStandardMaterial;
+    stone.vertexColors = true;
+    stone.color.setHex(0xffffff);
+    const lanterns = bake(parts, stone);
     lanterns.name = 'garden:island-lanterns';
     lanterns.castShadow = true;
     lanterns.receiveShadow = true;
@@ -58,22 +67,8 @@ export const garden: CourseTheme = {
     stones.geometry.dispose();
     stones.dispose();
     lantern.dispose();
-    parts.forEach(part => part.dispose());
   },
 };
-
-/** A three-metre stone lantern with a two-metre square footprint. */
-function lanternGeometry(): THREE.BufferGeometry {
-  const parts = [
-    new THREE.BoxGeometry(1.6, 0.35, 1.6).translate(0, 0.175, 0),
-    new THREE.BoxGeometry(0.55, 1.3, 0.55).translate(0, 1, 0),
-    new THREE.BoxGeometry(1.15, 0.7, 1.15).translate(0, 2, 0),
-    new THREE.ConeGeometry(Math.SQRT2, 0.65, 4).rotateY(Math.PI / 4).translate(0, 2.675, 0),
-  ];
-  const geometry = mergeGeometries(parts)!;
-  parts.forEach(part => part.dispose());
-  return geometry;
-}
 
 /** Reserve the full bounding sphere against every road segment, including nearby bends. */
 function clearsRoads(track: Track, x: number, z: number, radius: number): boolean {
@@ -90,16 +85,12 @@ function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): vo
   const transform = new THREE.Object3D();
   let seed = 1042;
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.45, 4, 5),
-    material(gardenPalette.wood), budget.trees);
-  const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(3.4, 1),
-    material(0xffffff), budget.trees);
-  const stones = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0),
-    material(gardenPalette.limestone), budget.rocks);
-  const lanterns = new THREE.InstancedMesh(lanternGeometry(), material(gardenPalette.limestone),
+  const trunks = new THREE.InstancedMesh(kit.trunk(4,0.36).translate(0,-2,0), kit.finish(gardenPalette.wood), budget.trees);
+  const crowns = new THREE.InstancedMesh(kit.crown('blossom'), kit.finish(), budget.trees);
+  const stones = new THREE.InstancedMesh(kit.boulder(), kit.finish(gardenPalette.limestone), budget.rocks);
+  const lanterns = new THREE.InstancedMesh(kit.stoneLantern(), kit.finish(),
     Math.ceil(budget.rocks / 2));
-  const petals = new THREE.InstancedMesh(new THREE.BoxGeometry(0.45, 0.04, 0.65),
-    material(gardenPalette.white), budget.flowers);
+  const petals = new THREE.InstancedMesh(kit.fan(true).scale(0.7,0.63,0.7), kit.finish(gardenPalette.white), budget.flowers);
   trunks.name = 'trunks'; crowns.name = 'crowns'; stones.name = 'rocks';
   lanterns.name = 'garden:lanterns'; petals.name = 'flowers';
   trunks.castShadow = true; crowns.castShadow = true; lanterns.castShadow = true;

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { createRace, FIXED_DT } from '../sim';
-import { createDustState, DUST_LIFETIME, dustScale, updateDust, type DustEmitter } from './dust';
+import { createDustState, DUST_LIFETIME, dustScale, markFade, updateDust, type DustEmitter } from './dust';
 import { GameRenderer } from './GameRenderer';
 import { captureRenderSnapshot } from './snapshot';
 
@@ -146,7 +146,11 @@ describe('GameRenderer dust integration', () => {
     for (const mesh of meshes) {
       expect(mesh.material).toBeInstanceOf(THREE.MeshBasicMaterial);
       expect(mesh.material).toMatchObject({ transparent: true, depthWrite: false, vertexColors: false });
-      expect(mesh.instanceColor).toBeNull();
+      expect(mesh.geometry.hasAttribute('instanceOpacity')).toBe(true);
+      if (mesh !== meshes[2]) {
+        expect(mesh.instanceColor).toBeInstanceOf(THREE.InstancedBufferAttribute);
+        expect((mesh.material as THREE.MeshBasicMaterial).map).toBeInstanceOf(THREE.DataTexture);
+      }
       expect(mesh.geometry.hasAttribute('color')).toBe(false);
       expect(mesh.castShadow).toBe(false);
     }
@@ -180,4 +184,11 @@ describe('GameRenderer dust integration', () => {
     renderer.dispose(); renderer = undefined;
     dispose.forEach(listener => expect(listener).toHaveBeenCalledOnce());
   });
+});
+
+it('tapers old marks by both elapsed time and eviction order', () => {
+  expect(markFade(1, 120)).toBe(1);
+  expect(markFade(7, 120)).toBe(0.5);
+  expect(markFade(1, 24)).toBe(0.5);
+  expect(markFade(8, 1)).toBe(0);
 });

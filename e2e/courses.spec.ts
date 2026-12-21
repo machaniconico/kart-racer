@@ -25,35 +25,19 @@ function goldenPresent(testInfo: TestInfo, name: string): boolean {
   return false;
 }
 
-// C-010 timing (2026-10-05): npm test, 738 passed, Vitest 4.57 s / wall 4.84 s.
-// .omc/baseline-v3.txt records 3 s before C-001; the 6 s budget needs no seed reduction.
-// M6-05 / darwin-arm64: all 29 E2E tests passed in 1437.15 s (23.95 min), workers 1.
-// courses.spec: 16.9 min; multiplayer.spec: 5.9 min. The M6-00 estimate was 29.6 min.
-// Below the 35 min parallelism threshold: retain 300 s/test and the 45 min CI job budget.
-// Build ran once; logs, FPS, and visual followups: e2e/__screenshots__/m6-05/.
-// M12-06: item box ring + icosahedron core add 1 draw and 252 triangles per box (24 boxes): +1 / +6_048.
+// Full grid and main pass (Three CPU counters with stub GL, seed 127, 1280x720).
+// Default info excludes shadows. Measure the full pass separately for the hard caps.
 const courses = [
-  // M2.5 re-measured 2026-10-11: Chromium 1280x720, DPR 1, seed 127, 10 stationary frames.
-  // M1-04 -> M2.5 (drawCalls / triangles), including shadows:
-  // meadow 123 / 41_530 -> 123 / 41_530; canyon 128 / 46_784 -> 129 / 54_564.
-  // snowpeak 125 / 41_810 -> 125 / 41_952; neon 125 / 66_080 -> 125 / 62_748.
-  // M3-08 re-measured 2026-10-14, same setup: NEON layout 2 -> 3:
-  // drawCalls / triangles: 125 / 62_748 -> 126 / 62_812; retain the old budget baseline.
-  // M4-06: SNOWPEAK layout 3 retains the layout-2 budget for the elevated/banked road.
-  // M5-05 / v15: measured after all four course stories and shared followups, same grid setup.
-  // Last values: meadow 123 / 41_530, canyon 129 / 54_564, snowpeak 125 / 41_952, neon 125 / 62_748.
-  { id: 'meadow', name: 'MEADOW LOOP', drawCalls: 126, triangles: 113_096 },
-  // M6-09: pit clipping/rim paint and tapered island scenery, same measurement setup.
-  { id: 'canyon', name: 'SUNSCAR CANYON', drawCalls: 140, triangles: 130_678 },
-  { id: 'snowpeak', name: 'FROSTBITE PEAK', drawCalls: 130, triangles: 118_816 },
-  { id: 'neon', name: 'NEON NIGHTLINE', drawCalls: 135, triangles: 121_384 },
-  // M6-05 / v16: Chromium on darwin-arm64, 1280×720, DPR 1, seed 127, 10 stationary frames.
-  { id: 'harbor', name: 'TIDEWATER HARBOR', drawCalls: 130, triangles: 116_508 },
-  { id: 'forest', name: 'MOSSWOOD TRAIL', drawCalls: 135, triangles: 140_028 },
-  { id: 'volcano', name: 'EMBER CALDERA', drawCalls: 133, triangles: 106_696 },
-  { id: 'skyline', name: 'STRATOS CITY', drawCalls: 137, triangles: 96_222 },
+  { id: 'meadow', name: 'MEADOW LOOP', drawCalls: 152, triangles: 129_558, main: { drawCalls: 141, triangles: 115_334 } },
+  { id: 'canyon', name: 'SUNSCAR CANYON', drawCalls: 166, triangles: 137_821, main: { drawCalls: 154, triangles: 123_297 } },
+  { id: 'snowpeak', name: 'FROSTBITE PEAK', drawCalls: 152, triangles: 126_772, main: { drawCalls: 141, triangles: 112_436 } },
+  { id: 'neon', name: 'NEON NIGHTLINE', drawCalls: 164, triangles: 119_374, main: { drawCalls: 154, triangles: 105_230 } },
+  { id: 'harbor', name: 'TIDEWATER HARBOR', drawCalls: 157, triangles: 121_888, main: { drawCalls: 146, triangles: 107_484 } },
+  { id: 'forest', name: 'MOSSWOOD TRAIL', drawCalls: 156, triangles: 135_498, main: { drawCalls: 146, triangles: 121_354 } },
+  { id: 'volcano', name: 'EMBER CALDERA', drawCalls: 157, triangles: 139_120, main: { drawCalls: 145, triangles: 124_214 } },
+  { id: 'skyline', name: 'STRATOS CITY', drawCalls: 162, triangles: 127_514, main: { drawCalls: 152, triangles: 113_370 } },
 ] as const satisfies readonly {
-  id: string; name: string; drawCalls: number; triangles: number;
+  id: string; name: string; drawCalls: number; triangles: number; main: { drawCalls: number; triangles: number };
 }[];
 
 // Triangle cap by course length: 60 triangles per metre (ribbon, walls, decks) + 30k for scenery.
@@ -61,7 +45,7 @@ function trianglesCap(length: number): number {
   return 60 * length + 30_000;
 }
 
-for (const { id, name, drawCalls: baselineDrawCalls, triangles: baselineTriangles } of courses) {
+for (const { id, name, drawCalls: baselineDrawCalls, triangles: baselineTriangles, main } of courses) {
   // Read from the def so a course story's layoutVersion bump needs no edit here.
   const layout = getTrack(id).def.layoutVersion ?? 1;
   test(`C-010: ${name} selection, three laps, isolated best and draw budget`, async ({ page }, testInfo) => {
@@ -134,6 +118,7 @@ for (const { id, name, drawCalls: baselineDrawCalls, triangles: baselineTriangle
           const { calls: drawCalls, triangles } = renderer.renderer.info.render;
           samples.push({ drawCalls, triangles });
         }
+        const full = renderer.measureFullFrame(() => renderer.update(state, snapshot, 1, 0, 'race'));
         const png = renderer.renderer.domElement.toDataURL('image/png').split(',')[1];
         // Every view retains its ten draw samples and golden capture. FPS is diagnostic
         // only: profile the grid and budgeted approach, avoiding another 30 identical
@@ -150,7 +135,7 @@ for (const { id, name, drawCalls: baselineDrawCalls, triangles: baselineTriangle
           }
           fps = 30_000 / (performance.now() - started);
         }
-        views.push({ ...view, budget, samples, fps, minimap, png });
+        views.push({ ...view, full, budget, samples, fps, minimap, png });
       }
       let meshes = 0;
       window.__kartDebug.render.courseGroup!.traverse(object => {
@@ -169,17 +154,24 @@ for (const { id, name, drawCalls: baselineDrawCalls, triangles: baselineTriangle
           expect(Buffer.from(view.minimap, 'base64')).toMatchSnapshot(`${id}-minimap.png`, GOLDEN_THRESHOLD);
         }
       }
+      expect(view.full.drawCalls).toBeGreaterThanOrEqual(view.samples[0]!.drawCalls);
+      expect(view.full.triangles).toBeGreaterThanOrEqual(view.samples[0]!.triangles);
+      expect(view.full.drawCalls).toBeLessThanOrEqual(200);
+      expect(view.full.triangles).toBeLessThanOrEqual(trianglesCap(track.length));
+      if (view.name === 'start-grid') {
+        expect(view.full).toEqual({ drawCalls: baselineDrawCalls, triangles: baselineTriangles });
+      }
       for (const { drawCalls, triangles } of view.samples) {
         if (view.name === 'start-grid') {
           // three's info.render is a CPU-side counter, independent of the GPU, so it matches across platforms.
-          expect({ drawCalls, triangles }).toEqual({ drawCalls: baselineDrawCalls, triangles: baselineTriangles });
+          expect({ drawCalls, triangles }).toEqual(main);
         }
         expect(drawCalls).toBeGreaterThan(0);
         expect(drawCalls).toBeLessThanOrEqual(200);
         expect(triangles).toBeGreaterThan(0);
         expect(triangles).toBeLessThanOrEqual(trianglesCap(track.length));
-        if (view.budget) expect(drawCalls).toBeLessThanOrEqual(baselineDrawCalls + 20);
-        if (view.budget) expect(triangles).toBeLessThanOrEqual(baselineTriangles + 15_000);
+        if (view.budget) expect(drawCalls).toBeLessThanOrEqual(main.drawCalls + 20);
+        if (view.budget) expect(triangles).toBeLessThanOrEqual(main.triangles + 15_000);
       }
     }
     console.info('M6-05 render measurement', JSON.stringify({ id, meshes,

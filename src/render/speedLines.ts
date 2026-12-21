@@ -1,4 +1,5 @@
-const LINE_COUNT = 24;
+const LINE_COUNT = 32;
+const colors = { normal: '#ffffff', boost: '#ffda79', auto: '#64f7ff', slipstream: '#c7eaff' };
 
 /** clamp((speed-30)/14, 0, 1) x (boosting ? 1 : 0.5); hidden under reduced motion. */
 export function speedLineOpacity(speed: number, boostTime: number, reducedMotion: boolean): number {
@@ -10,6 +11,7 @@ export function speedLineOpacity(speed: number, boostTime: number, reducedMotion
 export class SpeedLines {
   private readonly overlay: HTMLCanvasElement | null = null;
   private readonly ctx: CanvasRenderingContext2D | null = null;
+  private time = 0;
   private drawn = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -30,7 +32,7 @@ export class SpeedLines {
     this.drawn = false;
   }
 
-  update(opacity: number): void {
+  update(opacity: number, mode: keyof typeof colors = 'normal', dt = 1 / 60): void {
     const { overlay, ctx } = this;
     if (!overlay || !ctx) return;
     if (opacity <= 0) {
@@ -40,20 +42,31 @@ export class SpeedLines {
     }
     const w = overlay.width, h = overlay.height;
     ctx.clearRect(0, 0, w, h);
-    ctx.strokeStyle = `rgba(255,255,255,${opacity.toFixed(3)})`;
-    ctx.lineWidth = Math.max(1, w / 480);
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    const inner = Math.min(w, h) * 0.32;
+    this.time += dt;
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    const radius = Math.hypot(w, h) / 2;
+    const shade = ctx.createRadialGradient(0, 0, radius * 0.42, 0, 0, radius);
+    shade.addColorStop(0, 'transparent');
+    shade.addColorStop(1, '#06122c');
+    ctx.globalAlpha = opacity * 0.27;
+    ctx.fillStyle = shade;
+    ctx.fillRect(-w / 2, -h / 2, w, h);
+    ctx.fillStyle = colors[mode];
     for (let i = 0; i < LINE_COUNT; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const start = inner + Math.random() * inner * 0.6;
-      const end = start + w * (0.12 + Math.random() * 0.16);
-      const cos = Math.cos(angle), sin = Math.sin(angle);
-      ctx.moveTo(w / 2 + cos * start, h / 2 + sin * start);
-      ctx.lineTo(w / 2 + cos * end, h / 2 + sin * end);
+      const angle = i * 2.399963;
+      const t = (i * 0.75488 + this.time * (1.65 + i % 5 * 0.19)) % 1;
+      const x = Math.cos(angle) * w * 0.5, y = Math.sin(angle) * h * 0.5;
+      const start = 0.56 + t * 0.63, end = start + 0.17 + i % 4 * 0.065;
+      const width = (1.5 + t * 3) / w;
+      ctx.globalAlpha = opacity * Math.sin(Math.PI * t) * 0.79;
+      ctx.beginPath();
+      ctx.moveTo(x * start, y * start);
+      ctx.lineTo(x * end - y * width, y * end + x * width);
+      ctx.lineTo(x * end + y * width, y * end - x * width);
+      ctx.fill();
     }
-    ctx.stroke();
+    ctx.restore();
     this.drawn = true;
   }
 

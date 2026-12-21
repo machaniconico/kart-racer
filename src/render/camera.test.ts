@@ -266,3 +266,24 @@ describe('spire chase camera', () => {
     expect(nearest).toBeGreaterThan(3);
   });
 });
+
+it('applies a one-shot hit to orientation without perturbing the chase position or follow target', () => {
+  const state = createRace(127, { karts: 1 });
+  state.phase = 'racing';
+  const renderer = new GameRenderer(canvas, state, 0, { webgl: fakeWebGL() });
+  try {
+    const snapshot = captureRenderSnapshot(state);
+    renderer.update(state, snapshot, 1, 0, 'race');
+    const orientation = renderer['camera'].quaternion.clone();
+    const position = renderer.getCameraPosition();
+    renderer.update(state, snapshot, 1, DT, 'race', [{ type: 'hit', kartId: 0 }]);
+    expect(renderer['camera'].quaternion.angleTo(orientation)).toBeGreaterThan(0.001);
+    expect(renderer.getCameraPosition()).toEqual(position);
+    renderer['reducedMotion'] = true;
+    renderer.update(state, snapshot, 1, DT, 'race', [{ type: 'storm', kartId: 0 }]);
+    expect(renderer['trauma']).toBe(0);
+    expect(renderer['impact']).toBe(0);
+  } finally {
+    renderer.dispose();
+  }
+});

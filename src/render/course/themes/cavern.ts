@@ -1,3 +1,5 @@
+import { anchors } from '../sceneryPlacement';
+import * as kit from '../sceneryGeometry';
 import * as THREE from 'three';
 import { sampleTrack } from '../../../sim/track';
 import type { Track } from '../../../sim/types';
@@ -24,8 +26,10 @@ export const cavern: CourseTheme = {
     surfaces: { ice: 0x92f4ff, boost: cavernPalette.cyan, jump: cavernPalette.magenta },
     dust: 0xa8d8e8,
   },
+  sky: { preset: 'cave' },
   fog: { color: cavernPalette.fog, near: 45, far: 200 },
   lighting: {
+    exposure: 1.24, environmentIntensity: 0.56,
     hemisphere: { sky: 0xa0c5ed, ground: 0x332139, intensity: 1.7 },
     sun: { color: 0xc4edff, intensity: 1.5, position: [30, 90, 45], offset: [25, 75, 35] },
   },
@@ -34,6 +38,8 @@ export const cavern: CourseTheme = {
   atmosphere: { kind: 'crystals', color: 0x8ef5ff, secondaryColor: 0xd4a6ff, count: 130, size: 0.48, fallSpeed: 0.4, driftSpeed: 0.5, opacity: 0.78 },
   buildProps,
   buildLandmarks(track, scene) {
+    anchors(track, scene, 'cavern:geodes', kit.crystals(7).translate(0, 3.5, 0),
+      [58, 345, 1260], -1, 3, 2.35, mineral(cavernPalette.magenta));
     // A faceted ceiling follows each chamber. Leave the crossing atrium open
     // so its lower roof cannot cut through the raised bridge.
     const vertices: number[] = [];
@@ -41,7 +47,10 @@ export const cavern: CourseTheme = {
     const roofPoint = (d: number, j: number): number[] => {
       const point = sampleTrack(track, d), angle = j / facets * Math.PI;
       const offset = Math.cos(angle) * 38;
-      const height = point.y + 9 + Math.sin(angle) * 21;
+      const slice = Math.round(d * segments / track.length);
+      const fracture = Math.sin(slice * 2.3 + j * 7.5);
+      const rib = slice % 6 === 0 ? 3 + fracture : fracture * 0.8;
+      const height = point.y + 9 + Math.sin(angle) * (21 - rib);
       return [point.x + point.nx * offset, height, point.z + point.nz * offset];
     };
     for (let i = 0; i < segments; i++) {
@@ -56,7 +65,7 @@ export const cavern: CourseTheme = {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
     geometry.computeVertexNormals();
-    const stone = material(0x171824);
+    const stone = material(0x39364e);
     stone.side = THREE.DoubleSide;
     const roof = new THREE.Mesh(geometry, stone);
     roof.name = 'cavern:ceiling';
@@ -75,19 +84,21 @@ function clearsRoads(track: Track, x: number, z: number, radius: number): boolea
   });
 }
 
+function mineral(color: number) {
+  return new THREE.MeshStandardMaterial({ color, vertexColors: true, roughness: 0.19, metalness: 0.24,
+    emissive: color, emissiveIntensity: 0.32, flatShading: true });
+}
+
 function buildProps(track: Track, scene: THREE.Group, budget: SceneryBudget): void {
   let seed = 1305;
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
   const transform = new THREE.Object3D();
-  const crystal = (color: number) => new THREE.MeshLambertMaterial({
-    color, emissive: color, emissiveIntensity: 0.85, flatShading: true,
-  });
   const batches = [
-    new THREE.InstancedMesh(new THREE.ConeGeometry(1.1, 6, 5), crystal(cavernPalette.cyan), Math.ceil(budget.trees / 2)),
-    new THREE.InstancedMesh(new THREE.ConeGeometry(1, 4.5, 5), crystal(cavernPalette.magenta), Math.floor(budget.trees / 2)),
+    new THREE.InstancedMesh(kit.crystals(6), mineral(cavernPalette.cyan), Math.ceil(budget.trees / 2)),
+    new THREE.InstancedMesh(kit.crystals(4.5), mineral(cavernPalette.magenta), Math.floor(budget.trees / 2)),
     new THREE.InstancedMesh(new THREE.ConeGeometry(1.4, 7, 6), material(0x464051), budget.rocks),
     new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1.8, 0), material(0x272633), budget.rocks),
-    new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.5, 0), crystal(cavernPalette.cyan), budget.flowers),
+    new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.5, 0), mineral(cavernPalette.cyan), budget.flowers),
   ];
   const names = ['cavern:cyan-crystals', 'cavern:magenta-crystals', 'cavern:stalactites', 'rocks', 'flowers'];
   for (const [batch, mesh] of batches.entries()) {

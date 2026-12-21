@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { bake, tint } from './geometryBatch';
 import { isKartClass, type KartClass } from '../sim/kartClasses';
 
 export interface KartModelParts {
@@ -17,6 +17,7 @@ interface KartModelOptions {
   color: number;
   kartClass?: KartClass;
   number?: number;
+  compact?: boolean;
 }
 
 type Point = readonly [number, number, number];
@@ -63,69 +64,48 @@ function liveryTexture(number: number | undefined): THREE.CanvasTexture | null {
   return texture;
 }
 
-function bevel(shape: THREE.Shape, depth: number, edge: number): THREE.ExtrudeGeometry {
-  return new THREE.ExtrudeGeometry(shape, {
-    depth, bevelEnabled: true, bevelThickness: edge, bevelSize: edge, bevelSegments: 3, curveSegments: 8,
-  });
-}
+// Reuse the same silhouettes, pivots and finishes with fewer subdivisions for the rest of the field.
+function primitives(compact: boolean) {
+  function bevel(shape: THREE.Shape, depth: number, edge: number): THREE.ExtrudeGeometry {
+    return new THREE.ExtrudeGeometry(shape, {
+      depth, bevelEnabled: true, bevelThickness: edge, bevelSize: edge, bevelSegments: compact ? 1 : 3, curveSegments: compact ? 1 : 8,
+    });
+  }
 
-/** Smooth outline in the kart's XZ plane, extruding from y upward. */
-function shell(points: readonly PlanPoint[], y: number, depth: number, edge: number, corner = 0.2): THREE.BufferGeometry {
-  const shape = new THREE.Shape();
-  points.forEach(([x, z], index) => {
-    const [px, pz] = points[(index + points.length - 1) % points.length]!;
-    const [nx, nz] = points[(index + 1) % points.length]!;
-    const entry: [number, number] = [THREE.MathUtils.lerp(x, px, corner), -THREE.MathUtils.lerp(z, pz, corner)];
-    const exit: [number, number] = [THREE.MathUtils.lerp(x, nx, corner), -THREE.MathUtils.lerp(z, nz, corner)];
-    if (index === 0) shape.moveTo(...entry);
-    else shape.lineTo(...entry);
-    shape.quadraticCurveTo(x, -z, ...exit);
-  });
-  shape.closePath();
-  return bevel(shape, depth, edge).rotateX(-Math.PI / 2).translate(0, y, 0);
-}
+  /** Smooth outline in the kart's XZ plane, extruding from y upward. */
+  function shell(points: readonly PlanPoint[], y: number, depth: number, edge: number, corner = 0.2): THREE.BufferGeometry {
+    const shape = new THREE.Shape();
+    points.forEach(([x, z], index) => {
+      const [px, pz] = points[(index + points.length - 1) % points.length]!;
+      const [nx, nz] = points[(index + 1) % points.length]!;
+      const entry: [number, number] = [THREE.MathUtils.lerp(x, px, corner), -THREE.MathUtils.lerp(z, pz, corner)];
+      const exit: [number, number] = [THREE.MathUtils.lerp(x, nx, corner), -THREE.MathUtils.lerp(z, nz, corner)];
+      if (index === 0) shape.moveTo(...entry);
+      else shape.lineTo(...entry);
+      shape.quadraticCurveTo(x, -z, ...exit);
+    });
+    shape.closePath();
+    return bevel(shape, depth, edge).rotateX(-Math.PI / 2).translate(0, y, 0);
+  }
 
-function plate(x: number, y: number, z: number, width: number, height: number, depth: number, edge = 0.025): THREE.BufferGeometry {
-  return shell([[-width / 2, -depth / 2], [width / 2, -depth / 2], [width / 2, depth / 2], [-width / 2, depth / 2]],
-    y - height / 2, height, edge).translate(x, 0, z);
-}
+  function plate(x: number, y: number, z: number, width: number, height: number, depth: number, edge = 0.025): THREE.BufferGeometry {
+    return shell([[-width / 2, -depth / 2], [width / 2, -depth / 2], [width / 2, depth / 2], [-width / 2, depth / 2]],
+      y - height / 2, height, edge).translate(x, 0, z);
+  }
 
-function sphere(x: number, y: number, z: number, w: number, h: number, d: number): THREE.BufferGeometry {
-  return new THREE.SphereGeometry(1, 16, 10).scale(w, h, d).translate(x, y, z);
-}
+  function sphere(x: number, y: number, z: number, w: number, h: number, d: number): THREE.BufferGeometry {
+    return new THREE.SphereGeometry(1, compact ? 7 : 16, compact ? 5 : 10).scale(w, h, d).translate(x, y, z);
+  }
 
-function strut(from: Point, to: Point, radius: number, endRadius = radius): THREE.BufferGeometry {
-  const a = new THREE.Vector3(...from);
-  const b = new THREE.Vector3(...to);
-  const axis = b.clone().sub(a);
-  const orientation = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis.clone().normalize());
-  return new THREE.CylinderGeometry(endRadius, radius, axis.length(), 12)
-    .applyQuaternion(orientation).translate(...a.lerp(b, 0.5).toArray());
-}
-
-/** Each batch has the same non-interleaved, non-indexed attributes and one material. */
-function bake(parts: THREE.BufferGeometry[], material: THREE.MeshStandardMaterial): THREE.Mesh {
-  const inputs = parts.map((part) => {
-    const geometry = part.index ? part.toNonIndexed() : part;
-    if (geometry !== part) part.dispose();
-    if (!geometry.hasAttribute('normal')) geometry.computeVertexNormals();
-    if (!geometry.hasAttribute('uv')) {
-      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(geometry.getAttribute('position').count * 2), 2));
-    }
-    return geometry;
-  });
-  const merged = mergeGeometries(inputs);
-  inputs.forEach((geometry) => geometry.dispose());
-  if (!merged) throw new Error('Incompatible kart geometry batch');
-  return new THREE.Mesh(merged, material);
-}
-
-function tint(geometry: THREE.BufferGeometry, color: number): THREE.BufferGeometry {
-  const rgb = new THREE.Color(color);
-  const values = new Float32Array(geometry.getAttribute('position').count * 3);
-  for (let i = 0; i < values.length; i += 3) rgb.toArray(values, i);
-  geometry.setAttribute('color', new THREE.BufferAttribute(values, 3));
-  return geometry;
+  function strut(from: Point, to: Point, radius: number, endRadius = radius): THREE.BufferGeometry {
+    const a = new THREE.Vector3(...from);
+    const b = new THREE.Vector3(...to);
+    const axis = b.clone().sub(a);
+    const orientation = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis.clone().normalize());
+    return new THREE.CylinderGeometry(endRadius, radius, axis.length(), compact ? 5 : 12)
+      .applyQuaternion(orientation).translate(...a.lerp(b, 0.5).toArray());
+  }
+  return { shell, plate, sphere, strut };
 }
 
 function noseUV(geometry: THREE.BufferGeometry, tip: number, withLivery: boolean): void {
@@ -142,14 +122,24 @@ function noseUV(geometry: THREE.BufferGeometry, tip: number, withLivery: boolean
 }
 
 function makeWheel(x: number, z: number, radius: number, width: number, rubber: THREE.MeshStandardMaterial,
-  rim: THREE.MeshStandardMaterial): THREE.Mesh {
-  const tire = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, 22), rubber);
+  rim: THREE.MeshStandardMaterial, compact: boolean): THREE.Mesh {
+  const tire = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, compact ? 12 : 22), rubber);
   tire.rotation.order = 'YXZ';
   tire.rotation.z = Math.PI / 2;
   tire.position.set(x, radius, z);
   const sign = -Math.sign(x); // local +Y points left after the axle rotation
   const face = sign * width / 2;
   const r = radius * 0.72;
+  if (compact) {
+    const wheel = bake([
+      tint(tire.geometry, 0x181a1e),
+      tint(new THREE.CylinderGeometry(r, r, 0.024, 12).translate(0, face, 0), 0x505968),
+      tint(new THREE.CylinderGeometry(r * 0.4, r * 0.4, 0.065, 8).translate(0, face, 0), 0xbfcad4),
+    ], rubber);
+    wheel.rotation.copy(tire.rotation);
+    wheel.position.copy(tire.position);
+    return wheel;
+  }
   const details = [
     tint(new THREE.CylinderGeometry(r, r, 0.024, 22).translate(0, face, 0), 0x272b33),
     tint(new THREE.TorusGeometry(r * 0.91, 0.025, 8, 24).rotateX(Math.PI / 2).translate(0, face + sign * 0.024, 0), 0xbfcad4),
@@ -165,7 +155,8 @@ function makeWheel(x: number, z: number, radius: number, width: number, rubber: 
   return tire;
 }
 
-function addDriver(body: THREE.Group, color: number, dark: THREE.BufferGeometry[], metal: THREE.BufferGeometry[]) {
+function addDriver(body: THREE.Group, color: number, dark: THREE.BufferGeometry[], metal: THREE.BufferGeometry[], compact: boolean) {
+  const { plate, sphere, strut } = primitives(compact);
   dark.push(plate(0, 0.99, -0.40, 0.67, 0.45, 0.62, 0.05),
     sphere(0, 1.26, -0.24, 0.30, 0.38, 0.22));
   for (const side of [-1, 1]) {
@@ -179,13 +170,13 @@ function addDriver(body: THREE.Group, color: number, dark: THREE.BufferGeometry[
   const driverHead = new THREE.Group();
   driverHead.rotation.order = 'YXZ';
   driverHead.position.set(0, 1.54, -0.18); // neck pivot
-  const shellGeometry = new THREE.SphereGeometry(1, 22, 14).scale(0.385, 0.40, 0.37).translate(0, 0.32, 0);
-  const stripe = new THREE.SphereGeometry(1, 6, 14, Math.PI / 2 - 0.17, 0.34, 0.03, Math.PI - 0.06)
+  const shellGeometry = new THREE.SphereGeometry(1, compact ? 10 : 22, compact ? 7 : 14).scale(0.385, 0.40, 0.37).translate(0, 0.32, 0);
+  const stripe = new THREE.SphereGeometry(1, compact ? 2 : 6, compact ? 7 : 14, Math.PI / 2 - 0.17, 0.34, 0.03, Math.PI - 0.06)
     .scale(0.389, 0.405, 0.375).translate(0, 0.32, 0);
   const rearStripe = stripe.clone().rotateY(Math.PI);
   const helmet = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.27, metalness: 0.25 });
   const visor = new THREE.MeshStandardMaterial({ color: 0x111d2b, roughness: 0.11, metalness: 0.48 });
-  const visorGeometry = new THREE.SphereGeometry(1, 22, 14, 0.30, Math.PI - 0.60, 1.12, 0.76)
+  const visorGeometry = new THREE.SphereGeometry(1, compact ? 10 : 22, compact ? 7 : 14, 0.30, Math.PI - 0.60, 1.12, 0.76)
     .scale(0.390, 0.410, 0.382).translate(0, 0.32, 0.019);
   driverHead.add(bake([tint(shellGeometry, color), tint(stripe, 0xffefc5), tint(rearStripe, 0xffefc5)], helmet),
     new THREE.Mesh(visorGeometry, visor));
@@ -195,7 +186,7 @@ function addDriver(body: THREE.Group, color: number, dark: THREE.BufferGeometry[
   mount.position.set(0, 1.33, 0.40);
   mount.rotation.x = -0.42;
   const steeringWheel = bake([
-    new THREE.TorusGeometry(0.206, 0.033, 8, 22), new THREE.BoxGeometry(0.35, 0.049, 0.042),
+    new THREE.TorusGeometry(0.206, 0.033, compact ? 4 : 8, compact ? 9 : 22), new THREE.BoxGeometry(0.35, 0.049, 0.042),
     new THREE.BoxGeometry(0.053, 0.17, 0.042).translate(0, -0.08, 0),
   ], visor);
   mount.add(steeringWheel);
@@ -203,7 +194,8 @@ function addDriver(body: THREE.Group, color: number, dark: THREE.BufferGeometry[
   return { driverHead, steeringWheel };
 }
 
-export function buildKartModel({ color, kartClass, number }: KartModelOptions): KartModelParts {
+export function buildKartModel({ color, kartClass, number, compact = false }: KartModelOptions): KartModelParts {
+  const { shell, plate, strut } = primitives(compact);
   const kind = isKartClass(kartClass) ? kartClass : 'balanced';
   const p = PROFILES[kind];
   const root = new THREE.Group();
@@ -213,8 +205,8 @@ export function buildKartModel({ color, kartClass, number }: KartModelOptions): 
   const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.28, metalness: 0.22, map: liveryTexture(number) });
   const carbon = new THREE.MeshStandardMaterial({ color: 0x20262e, roughness: 0.54, metalness: 0.19 });
   const alloy = new THREE.MeshStandardMaterial({ color: 0xabb7c6, ...METAL });
-  const rim = new THREE.MeshStandardMaterial({ vertexColors: true, ...METAL });
-  const rubber = new THREE.MeshStandardMaterial({ color: 0x181a1e, roughness: 0.85 });
+  const rubber = new THREE.MeshStandardMaterial({ color: compact ? 0xffffff : 0x181a1e, vertexColors: compact, roughness: 0.85 });
+  const rim = compact ? rubber : new THREE.MeshStandardMaterial({ vertexColors: true, ...METAL });
   const tailLight = new THREE.MeshStandardMaterial({ color: 0x9c182c, emissive: 0xff2437, emissiveIntensity: 0.25 });
   const exhaustCore = new THREE.MeshStandardMaterial({ color: 0x32191c, emissive: 0xff6820, emissiveIntensity: 0.1 });
 
@@ -260,7 +252,7 @@ export function buildKartModel({ color, kartClass, number }: KartModelOptions): 
       new THREE.Vector2(p.pipe * 0.70, 0), new THREE.Vector2(p.pipe * 0.87, 0.06), new THREE.Vector2(p.pipe, 0.41),
       new THREE.Vector2(p.pipe * 1.10, 0.47), new THREE.Vector2(p.pipe * 1.04, 0.50),
       new THREE.Vector2(p.pipe * 0.79, 0.50), new THREE.Vector2(p.pipe * 0.77, 0.44), new THREE.Vector2(p.pipe * 0.74, 0.27),
-    ], 22).rotateX(-Math.PI / 2).translate(pipeX, pipeY, -1.20);
+    ], compact ? 8 : 22).rotateX(-Math.PI / 2).translate(pipeX, pipeY, -1.20);
     metal.push(pipe);
     cores.push(new THREE.CircleGeometry(p.pipe * 0.79, 22).rotateY(Math.PI).translate(pipeX, pipeY, -1.57));
 
@@ -279,8 +271,8 @@ export function buildKartModel({ color, kartClass, number }: KartModelOptions): 
     new THREE.Vector3(-0.27, 1.85, -0.65), new THREE.Vector3(0, 1.91, -0.65),
     new THREE.Vector3(0.27, 1.85, -0.65), new THREE.Vector3(0.41, 1.57, -0.62), new THREE.Vector3(0.43, 0.75, -0.58),
   ]);
-  metal.push(new THREE.TubeGeometry(rollBar, 28, 0.044, 8, false));
-  const { driverHead, steeringWheel } = addDriver(body, color, dark, metal);
+  metal.push(new THREE.TubeGeometry(rollBar, compact ? 9 : 28, 0.044, compact ? 4 : 8, false));
+  const { driverHead, steeringWheel } = addDriver(body, color, dark, metal, compact);
 
   painted.forEach((part) => noseUV(part, p.tip, part === nose));
   const chassis = bake(dark, carbon);
@@ -289,7 +281,7 @@ export function buildKartModel({ color, kartClass, number }: KartModelOptions): 
 
   const wheels: THREE.Mesh[] = [];
   for (const x of [-1.02, 1.02]) for (const z of [-0.95, 0.94]) {
-    const wheel = makeWheel(x, z, z < 0 ? p.rear : 0.42, z < 0 ? p.rearWidth : 0.35, rubber, rim);
+    const wheel = makeWheel(x, z, z < 0 ? p.rear : 0.42, z < 0 ? p.rearWidth : 0.35, rubber, rim, compact);
     body.add(wheel);
     wheels.push(wheel);
   }

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { sampleTrack } from '../../sim';
 import type { Track } from '../../sim';
 import { barrierCenterAt, barrierHalfWidthAt } from '../../sim/corridor';
+import { CourseMaterials } from './courseMaterials';
+import { barrierGeometry } from './trackFurniture';
 import { disposeObjectTree, type CourseTheme } from './buildCourse';
 
 export interface MotionUpdater {
@@ -11,6 +13,7 @@ export interface MotionUpdater {
 
 /** One draw per moving band or floor; the course owns all of their resources. */
 export function buildMotion(track: Track, theme: CourseTheme, parent: THREE.Group): MotionUpdater {
+  const materials = new CourseMaterials();
   const motionGroup = new THREE.Group();
   motionGroup.name = 'motion';
   parent.add(motionGroup);
@@ -19,7 +22,8 @@ export function buildMotion(track: Track, theme: CourseTheme, parent: THREE.Grou
     const span = (barrier.to - barrier.from + track.length) % track.length;
     const point = sampleTrack(track, barrier.from + span / 2);
     const taper = Math.min(barrier.taper ?? 4, span / 2);
-    const geometry = new THREE.BoxGeometry(2, 1.2, 1, 1, 1, 4);
+    const geometry = barrierGeometry();
+    const uv = geometry.getAttribute('uv');
     const vertices = geometry.getAttribute('position');
     for (let i = 0; i < vertices.count; i++) {
       // Four sections put vertices at both taper joins; local X is lateral
@@ -28,13 +32,13 @@ export function buildMotion(track: Track, theme: CourseTheme, parent: THREE.Grou
       const along = unit < 0.25 ? unit * 4 * taper : unit > 0.75
         ? span - (1 - unit) * 4 * taper : taper + (unit - 0.25) * 2 * (span - 2 * taper);
       const half = Math.min(1, along / (barrier.taper ?? 4), (span - along) / (barrier.taper ?? 4));
+      const vertical = (vertices.getY(i) + 0.6) / 1.2;
+      uv.setXY(i, along / 9, vertical > 0.99 ? 1 + vertices.getX(i) * 0.5 : vertical);
       vertices.setXYZ(i, vertices.getX(i) * half, vertices.getY(i), along - span / 2);
     }
     geometry.computeVertexNormals();
     const color = theme.colors.motionBarrier ?? theme.colors.barrier ?? theme.colors.post;
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({
-      color, emissive: color, emissiveIntensity: 0.6, flatShading: true,
-    }));
+    const mesh = new THREE.Mesh(geometry, materials.get('hazard', color));
     mesh.name = `motion:barrier:${index}`;
     mesh.rotation.y = Math.atan2(point.tx, point.tz);
     mesh.receiveShadow = true;
@@ -50,19 +54,12 @@ export function buildMotion(track: Track, theme: CourseTheme, parent: THREE.Grou
     // Bake the horizontal plane into geometry so positive rotation.y follows
     // the same +Z toward +X heading convention as the simulation and karts.
     geometry.rotateX(-Math.PI / 2);
-    const stripes = new Uint8Array([
-      255, 255, 255, 255, 255, 255, 255, 255,
-      32, 32, 32, 255, 32, 32, 32, 255,
-    ]);
-    const texture = new THREE.DataTexture(stripes, 4, 1);
-    texture.wrapS = THREE.RepeatWrapping;
-    texture.repeat.x = 6;
-    texture.magFilter = THREE.NearestFilter;
-    texture.needsUpdate = true;
+    if ((zone.rate ?? 0) < 0) {
+      const uv = geometry.getAttribute('uv');
+      for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
+    }
     const color = theme.colors.motionSpin ?? theme.colors.surfaces.spin ?? 0xb77ee0;
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({
-      color, emissive: color, emissiveIntensity: 0.6, map: texture, emissiveMap: texture,
-    }));
+    const mesh = new THREE.Mesh(geometry, materials.get('spin', color));
     mesh.name = `motion:spin:${index}`;
     mesh.position.set(point.x + point.nx * offset, point.y + 0.12, point.z + point.nz * offset);
     mesh.receiveShadow = true;

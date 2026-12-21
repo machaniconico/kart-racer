@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { bakeGeometry, tint } from './geometryBatch';
 import type { KartState } from '../sim/types';
 import type { ProjectileKind, TrapKind } from '../sim/itemTypes';
 import { orbitPosition } from '../sim/items';
@@ -12,28 +12,23 @@ export interface EntityPose { lift: number; spin: boolean }
 interface EntityLook { geometry: THREE.BufferGeometry; material: THREE.Material; pose: EntityPose }
 type EntityKind = ProjectileKind | TrapKind | 'orbit';
 
-const lambert = (color: number) => new THREE.MeshLambertMaterial({ color, flatShading: true });
 const looks = new Map<EntityKind, EntityLook>();
 
 /** Vertex colors keep multi-part silhouettes in one mesh/material and one draw. */
 function coloredParts(parts: [THREE.BufferGeometry, number][]): THREE.BufferGeometry {
-  const geometries = parts.map(([source, hex]) => {
-    // Polyhedra have no index, while boxes/cones do; normalize before merging.
-    const geometry = source.index ? source.toNonIndexed() : source;
-    if (geometry !== source) source.dispose();
-    const color = new THREE.Color(hex);
-    const colors = new Float32Array(geometry.getAttribute('position').count * 3);
-    for (let i = 0; i < colors.length; i += 3) color.toArray(colors, i);
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    return geometry;
-  });
-  const merged = mergeGeometries(geometries, false)!;
-  geometries.forEach((geometry) => geometry.dispose());
-  return merged;
+  return bakeGeometry(parts.map(([geometry, color]) => tint(geometry, color)));
 }
 
 function multicolor(geometry: THREE.BufferGeometry, lift: number, spin: boolean): EntityLook {
-  return { geometry, material: new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), pose: { lift, spin } };
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true, metalness: 0.52, roughness: 0.23, emissive: 0xffffff, emissiveIntensity: 1.15,
+  });
+  // Preserve the dark bomb casing and bright fuse under the same emissive material.
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vColor.rgb;');
+  };
+  return { geometry, material, pose: { lift, spin } };
 }
 
 function look(kind: EntityKind): EntityLook {
@@ -41,10 +36,17 @@ function look(kind: EntityKind): EntityLook {
   if (!entry) {
     switch (kind) {
       case 'bolt':
-        entry = { geometry: new THREE.IcosahedronGeometry(0.55, 0), material: lambert(0xffdc41), pose: { lift: 0.7, spin: true } };
+        entry = multicolor(coloredParts([
+          [new THREE.IcosahedronGeometry(0.56), 0xffb512],
+          [new THREE.TorusGeometry(0.58, 0.065, 4, 12).rotateX(1.1), 0xfff6b0],
+        ]), 0.7, true);
         break;
       case 'trap':
-        entry = { geometry: new THREE.ConeGeometry(0.8, 0.45, 5), material: lambert(0xff648b), pose: { lift: 0.22, spin: false } };
+        entry = multicolor(coloredParts([
+          [new THREE.ConeGeometry(0.8, 0.45, 6), 0xff1652],
+          [new THREE.CylinderGeometry(0.52, 0.61, 0.06, 6).translate(0, -0.08, 0), 0xffbd64],
+          [new THREE.OctahedronGeometry(0.17).translate(0, 0.24, 0), 0xffecdb],
+        ]), 0.22, false);
         break;
       case 'seeker':
         entry = multicolor(coloredParts([
@@ -134,7 +136,7 @@ export function hitElapsed(tracker: HitTracker, spinTime: number, fell: boolean,
   return now - tracker.at;
 }
 
-export const BOLT_TRAIL_COUNT = 6;
+export const BOLT_TRAIL_COUNT = 8;
 
 const trailColors: Record<ProjectileKind, number | null> = {
   bolt: 0xffdc41, seeker: 0xff5340, skycomet: 0x64e5ff, bomb: null,
@@ -148,12 +150,12 @@ interface TrailSpark { x: number; z: number; scale: number }
 /** Compute a spark offset behind the heading. Pass a reusable output for the render loop. */
 export function projectileTrailSpark(kind: ProjectileKind, heading: number, index: number,
   out: TrailSpark = { x: 0, z: 0, scale: 0 }): TrailSpark {
-  const back = kind === 'skycomet' ? 1.2 + index * 1.0
+  const back = kind === 'skycomet' ? 1.2 + index * 0.94
     : kind === 'seeker' ? 1.0 + index * 0.8 : 0.85 + index * 0.65;
   out.x = -Math.sin(heading) * back;
   out.z = -Math.cos(heading) * back;
-  // Bigger heads and a gentler falloff keep all six sparks readable at racing speed.
-  out.scale = (kind === 'skycomet' ? 2 : kind === 'seeker' ? 1.6 : 1.4) * (1 - index * 0.13);
+  const taper = 1 - index / BOLT_TRAIL_COUNT;
+  out.scale = (kind === 'skycomet' ? 2.35 : kind === 'seeker' ? 1.95 : 1.65) * (0.15 + 0.85 * taper ** 1.3);
   return out;
 }
 
@@ -177,8 +179,12 @@ interface AuraMaterial { material: EmissiveMaterial; emissive: THREE.Color; inte
 
 export interface KartEffectVisuals {
   root: THREE.Group;
-  ring: THREE.Mesh;
+  ring: THREE.Mesh<THREE.TorusGeometry, THREE.MeshBasicMaterial>;
+  exhaust: THREE.Mesh<THREE.TorusGeometry, THREE.MeshBasicMaterial>;
   flame: THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>;
+  twin: THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>;
+  twinCore: THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>;
+  twinExhaust: THREE.Mesh<THREE.TorusGeometry, THREE.MeshBasicMaterial>;
   flameCore: THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>;
   tiltRing: THREE.Mesh<THREE.TorusGeometry, THREE.MeshBasicMaterial>;
   orbit: THREE.Mesh[];
@@ -186,11 +192,74 @@ export interface KartEffectVisuals {
   auraMaterials: AuraMaterial[];
 }
 
-const flameGeometry = new THREE.ConeGeometry(0.46, 2.1, 7);
-const ringGeometry = new THREE.TorusGeometry(1.75, 0.12, 8, 28);
-// Aura tint uses the same frame clock for all karts. Share this material and geometry because
-// GameRenderer detaches the shared primary ring (including its child) before disposing the scene.
-const tiltRingMaterial = new THREE.MeshBasicMaterial({ color: 0xffd65c, toneMapped: false });
+const flameGeometry = new THREE.ConeGeometry(0.175, 1.56, 10).translate(0, 0.78, 0);
+const exhaustGeometry = new THREE.TorusGeometry(0.18, 0.035, 4, 16).rotateX(Math.PI / 2);
+const ringGeometry = new THREE.TorusGeometry(1.75, 0.105, 5, 28);
+function plasma(color: number, opacity: number) {
+  return new THREE.MeshBasicMaterial({ color, toneMapped: false, transparent: true,
+    depthWrite: false, blending: THREE.AdditiveBlending, opacity });
+}
+
+// Both aura rings use the same frame clock and detach together on course changes.
+const ringMaterial = plasma(0x57eaff, 0.9);
+const tiltRingMaterial = plasma(0xffd65c, 0.9);
+
+function plasmaBatch(geometry: THREE.BufferGeometry, opacity: number, capacity = 16) {
+  const mesh = new THREE.InstancedMesh(geometry, plasma(0xffffff, opacity), capacity);
+  mesh.frustumCulled = false;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * capacity), 3).setUsage(THREE.DynamicDrawUsage);
+  mesh.count = 0;
+  return mesh;
+}
+
+function submit(batch: THREE.InstancedMesh, source: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>) {
+  if (batch.count >= batch.instanceMatrix.count) return;
+  batch.setMatrixAt(batch.count, source.matrixWorld);
+  batch.setColorAt(batch.count++, source.material.color);
+  batch.instanceMatrix.needsUpdate = true;
+  batch.instanceColor!.needsUpdate = true;
+}
+
+/** Four scene-owned draws even when all eight karts boost with an aura. */
+export class KartPlasmaBatches {
+  private readonly plume = plasmaBatch(flameGeometry, 0.58);
+  private readonly core = plasmaBatch(flameGeometry, 0.81);
+  private readonly exhaust = plasmaBatch(exhaustGeometry, 0.49);
+  // The source aura geometry stays attached to shared materials across scene rebuilds.
+  private readonly rings = plasmaBatch(ringGeometry.clone(), 0.9, 16);
+
+  constructor(scene: THREE.Scene) {
+    scene.add(this.plume, this.core, this.exhaust, this.rings);
+  }
+
+  register(effects: KartEffectVisuals) {
+    // Retain the kart-local transforms for animation, render only the instances.
+    effects.flame.traverse(mesh => mesh.layers.disable(0));
+    effects.ring.traverse(mesh => mesh.layers.disable(0));
+  }
+
+  clear() {
+    this.plume.count = this.core.count = this.exhaust.count = this.rings.count = 0;
+  }
+
+  add(effects: KartEffectVisuals) {
+    if (effects.flame.visible) {
+      effects.flame.updateWorldMatrix(true, true);
+      submit(this.plume, effects.flame);
+      submit(this.core, effects.flameCore);
+      submit(this.exhaust, effects.exhaust);
+      submit(this.plume, effects.twin);
+      submit(this.core, effects.twinCore);
+      submit(this.exhaust, effects.twinExhaust);
+    }
+    if (effects.ring.visible) {
+      effects.ring.updateWorldMatrix(true, true);
+      submit(this.rings, effects.ring);
+      submit(this.rings, effects.tiltRing);
+    }
+  }
+}
 
 /** Attach once; all per-frame changes reuse meshes and existing kart materials. */
 export function attachKartEffects(root: THREE.Group): KartEffectVisuals {
@@ -202,21 +271,23 @@ export function attachKartEffects(root: THREE.Group): KartEffectVisuals {
     }
   });
   const auraMaterials = [...materials].map((material) => ({ material, emissive: material.emissive.clone(), intensity: material.emissiveIntensity }));
-  const flame = new THREE.Mesh(flameGeometry, new THREE.MeshBasicMaterial({ color: 0xffd863, toneMapped: false }));
+  const flame = new THREE.Mesh(flameGeometry, plasma(0xffd863, 0.58));
   flame.rotation.x = -Math.PI / 2;
-  flame.position.set(0, 0.58, -2.05);
-  const flameCore = new THREE.Mesh(flameGeometry, new THREE.MeshBasicMaterial({ color: 0xff6344, toneMapped: false }));
-  // The hot lick extends beyond the outer cone rather than disappearing inside its opaque surface.
-  flameCore.position.y = 0.56;
-  flameCore.scale.set(0.72, 0.78, 0.72);
-  flame.add(flameCore);
-  // Shares the bolt look's lambert material, so the aura ring adds no shader program; userData.pose
-  // marks it shared so GameRenderer.disposeScene detaches it without disposing that material.
-  const ring = new THREE.Mesh(ringGeometry, look('bolt').material);
+  flame.position.set(-0.43, 0.66, -1.58);
+  const flameCore = new THREE.Mesh(flameGeometry, plasma(0xff6344, 0.95));
+  flameCore.scale.set(0.46, 0.74, 0.46);
+  const exhaust = new THREE.Mesh(exhaustGeometry, flameCore.material);
+  const twin = flame.clone();
+  twin.rotation.x = 0;
+  twin.position.set(0.86, 0, 0);
+  const twinCore = flameCore.clone(), twinExhaust = exhaust.clone();
+  twin.add(twinCore, twinExhaust);
+  flame.add(flameCore, exhaust, twin);
+  const ring = new THREE.Mesh(ringGeometry, ringMaterial);
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 0.6;
   ring.castShadow = false;
-  ring.userData.pose = look('bolt').pose;
+  ring.userData.sharedItem = true;
   const tiltRing = new THREE.Mesh(ringGeometry, tiltRingMaterial);
   tiltRing.rotation.x = Math.PI / 3;
   tiltRing.scale.setScalar(1.05);
@@ -227,7 +298,7 @@ export function attachKartEffects(root: THREE.Group): KartEffectVisuals {
     mesh.visible = false;
     root.add(mesh);
   }
-  return { root, ring, flame, flameCore, tiltRing, orbit, held, auraMaterials };
+  return { root, ring, exhaust, twin, twinCore, twinExhaust, flame, flameCore, tiltRing, orbit, held, auraMaterials };
 }
 
 /** Pass state.time to synchronize orbit phase online, independently of decorative motion. */
@@ -239,12 +310,22 @@ export function updateKartEffects(effects: KartEffectVisuals, kart: KartState, e
   const auto = kart.effects.autoTime > 0;
   effects.flame.visible = kart.boostTime > 0 || auto;
   effects.flame.material.color.setHex(auto ? 0x65e5ff : 0xffd863);
-  // Boost flames run 1.4x wide and 1.55x long; the star/auto jet is larger still.
-  effects.flame.scale.set(auto ? 2 : 1.4, (auto ? 2.3 : 1.55) * (1 + Math.sin(animationTime * 45) * 0.28), auto ? 2 : 1.4);
-  effects.flame.position.z = auto ? -3 : -2.35;
   if (effects.flame.visible) {
-    effects.flameCore.material.color.setHex(auto ? 0xbbf8ff : 0xff6344);
-    effects.flameCore.scale.y = 0.78 + (reducedMotion ? 0 : Math.cos(animationTime * 45) * 0.16);
+    const pulse = 0.65 * Math.sin(animationTime * 52) + 0.35 * Math.sin(animationTime * 87);
+    const width = auto ? 2.15 : 1.65;
+    const length = (auto ? 2.55 : 1.85) * (1 + pulse * 0.16);
+    effects.flame.scale.set(width, length, width);
+    // The cone starts at its local origin. Counter-scale the sibling offset
+    // so both mouths stay seated on the pipes throughout the flicker.
+    effects.twin.position.x = 0.86 / width;
+    effects.twin.scale.y = 1 - pulse * 0.22;
+    effects.flameCore.material.color.setHex(auto ? 0xaaffff : 0xffe3a8).multiplyScalar(2.2);
+    effects.flameCore.scale.y = 0.74 + (reducedMotion ? 0 : Math.cos(animationTime * 57) * 0.12);
+    effects.exhaust.position.y = 0.22 + pulse * 0.11;
+    effects.exhaust.scale.setScalar(0.87 + pulse * 0.13);
+    effects.twinCore.scale.copy(effects.flameCore.scale);
+    effects.twinExhaust.position.copy(effects.exhaust.position);
+    effects.twinExhaust.scale.copy(effects.exhaust.scale);
   }
 
   const aura = kart.effects.auraTime > 0;
@@ -253,11 +334,12 @@ export function updateKartEffects(effects: KartEffectVisuals, kart: KartState, e
   effects.ring.scale.setScalar(reducedMotion ? 1 : 1.2 + auraPulse * 0.16);
   effects.ring.rotation.z = aura ? animationTime * 2.8 : 0;
   if (aura) {
+    effects.ring.material.color.setHSL(reducedMotion ? 0.52 : animationTime * 0.8 + 0.48, 1, 0.51);
     const ringColor = effects.tiltRing.material.color;
     if (reducedMotion) ringColor.setHex(0xffd65c);
-    else ringColor.setHSL(0.12 + (animationTime * 0.8) % 1, 1, 0.62);
+    else ringColor.setHSL(0.12 + (animationTime * 0.8) % 1, 1, 0.53);
   }
-  const auraIntensity = reducedMotion ? 0.6 : 0.95 + auraPulse * 0.35;
+  const auraIntensity = reducedMotion ? 0.6 : 1.32 + auraPulse * 0.42;
   for (const { material, emissive, intensity } of effects.auraMaterials) {
     if (aura) {
       material.emissive.copy(effects.tiltRing.material.color);
