@@ -20,8 +20,9 @@ function renderer() {
 }
 
 it.each([true, false])('keeps PMREM targets independent on handoff (coarse %s)', coarse => {
-  vi.stubGlobal('window', { matchMedia: () => ({ matches: coarse }) });
+  vi.stubGlobal('window', { matchMedia: () => ({ matches: coarse }), devicePixelRatio: 3 });
   const webgl = renderer();
+  const setPixelRatio = vi.spyOn(webgl, 'setPixelRatio');
   const create = () => new GameRenderer({ clientWidth: 800, clientHeight: 450 } as HTMLCanvasElement,
     createRace(127, { trackId: 'meadow', karts: 1 }), 0, { webgl });
   const first = create(), second = create();
@@ -32,7 +33,9 @@ it.each([true, false])('keeps PMREM targets independent on handoff (coarse %s)',
   expect(webgl.outputColorSpace).toBe(THREE.SRGBColorSpace);
   expect(webgl.toneMapping).toBe(THREE.ACESFilmicToneMapping);
   expect(webgl.toneMappingExposure).toBeCloseTo(1.08);
-  expect(a.sun.shadow.mapSize.toArray()).toEqual(coarse ? [1024, 1024] : [2048, 2048]);
+  expect(setPixelRatio).toHaveBeenLastCalledWith(coarse ? 1.25 : 1.5);
+  expect(webgl.shadowMap.type).toBe(THREE.PCFShadowMap);
+  expect(a.sun.shadow.mapSize.toArray()).toEqual([1024, 1024]);
   expect(a.environment.width).toBe(3 * 256);
   expect(a.scene.environment).toBe(a.environment.texture);
   expect(b.scene.environment).not.toBe(a.scene.environment);

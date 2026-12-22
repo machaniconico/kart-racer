@@ -76,8 +76,10 @@ export class PostProcessPipeline {
 
   resize(width: number, height: number) {
     if (!this.composer) return;
-    this.composer.setPixelRatio(this.renderer.getPixelRatio());
-    this.composer.setSize(Math.max(1, width), Math.max(1, height));
+    const w = Math.max(1, width), h = Math.max(1, height);
+    this.composer.setPixelRatio(1);
+    this.composer.setSize(w, h);
+    this.bloom?.setSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
   }
 
   render(dt: number, boost: number, impact: number, reduced: boolean) {

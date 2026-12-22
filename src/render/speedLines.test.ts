@@ -72,7 +72,7 @@ describe('racingEffectsKart', () => {
 it('keeps wedges coherent across zero-time redraws and clears the overlay when hidden', () => {
   const ctx = {
     clearRect: vi.fn(), translate: vi.fn(), save: vi.fn(), restore: vi.fn(), fillRect: vi.fn(),
-    createRadialGradient: () => ({ addColorStop() {} }), fillStyle: '',
+    createRadialGradient: vi.fn(), fillStyle: '',
     moveTo: vi.fn(), lineTo: vi.fn(), fill: vi.fn(), beginPath: vi.fn(),
   };
   const overlay = { style: {}, setAttribute() {}, getContext: () => ctx, remove: vi.fn() };
@@ -83,8 +83,12 @@ it('keeps wedges coherent across zero-time redraws and clears the overlay when h
     lines.update(1, 'boost', 0.05);
     expect(ctx.fillStyle).toBe('#ffda79');
     const points = ctx.moveTo.mock.calls.slice();
-    expect(points.length).toBeGreaterThan(0);
+    expect(points).toHaveLength(24);
     expect(ctx.lineTo).toHaveBeenCalledTimes(points.length * 2);
+    expect(ctx.beginPath).toHaveBeenCalledTimes(2);
+    expect(ctx.fill).toHaveBeenCalledTimes(2);
+    expect(ctx.createRadialGradient).not.toHaveBeenCalled();
+    expect(ctx.fillRect).not.toHaveBeenCalled();
     ctx.moveTo.mockClear();
     lines.update(1, 'auto', 0);
     expect(ctx.moveTo.mock.calls).toEqual(points);

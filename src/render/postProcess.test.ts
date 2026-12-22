@@ -4,13 +4,13 @@ import { PostProcessPipeline } from './postProcess';
 
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
 
-function renderer(hdr = true) {
+function renderer(hdr = true, pixelRatio = 1) {
   let target: THREE.WebGLRenderTarget | null = null;
   const info = { autoReset: true, render: { calls: 0, triangles: 0 } };
   return {
     capabilities: { isWebGL2: true }, getContext: () => ({ getExtension: () => hdr }),
     getRenderTarget: () => target, setRenderTarget: (next: typeof target) => { target = next; },
-    getPixelRatio: () => 1, getSize: (v: THREE.Vector2) => v.set(640, 360),
+    getPixelRatio: () => pixelRatio, getSize: (v: THREE.Vector2) => v.set(640, 360),
     getClearColor() {}, getClearAlpha: () => 1, setClearColor() {}, clear() {},
     compile: vi.fn(), dispose: vi.fn(), info,
     render: vi.fn((object: THREE.Object3D) => {
@@ -31,6 +31,24 @@ it('bypasses mobile, mocks and missing floating-point buffers', () => {
   }
 });
 
+it('keeps HDR buffers at CSS resolution and bloom at quarter dimensions on HiDPI', () => {
+  const pipeline = new PostProcessPipeline(renderer(true, 1.5), scene, camera, false);
+  const composer = pipeline['composer']!;
+  const bright = pipeline['bloom']!.renderTargetBright;
+  try {
+    pipeline.resize(801, 451);
+    for (const target of [composer.readBuffer, composer.writeBuffer]) {
+      expect(target).toMatchObject({ width: 801, height: 451, texture: { type: THREE.HalfFloatType } });
+    }
+    expect(bright).toMatchObject({ width: 201, height: 113 });
+    pipeline.resize(0, 0);
+    expect(composer.readBuffer).toMatchObject({ width: 1, height: 1 });
+    expect(bright).toMatchObject({ width: 1, height: 1 });
+  } finally {
+    pipeline.dispose();
+  }
+});
+
 it('runs real passes on frame one, preserves counting policy and owns only pipeline resources', () => {
   const gl = renderer();
   const pipeline = new PostProcessPipeline(gl, scene, camera, false);
@@ -38,8 +56,6 @@ it('runs real passes on frame one, preserves counting policy and owns only pipel
   pipeline.resize(800, 450);
   const bloom = pipeline['bloom']!;
   expect(bloom).toMatchObject({ threshold: 0.96, strength: 0.62, radius: 0.42 });
-  expect(bloom.renderTargetBright.width).toBe(400);
-  expect(pipeline['composer']!.readBuffer.texture.type).toBe(THREE.HalfFloatType);
   pipeline.render(0, 1, 1, false);
   expect(gl.info.render.calls).toBe(20);
   expect(gl.getRenderTarget()).toBeNull();

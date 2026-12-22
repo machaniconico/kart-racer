@@ -1,4 +1,4 @@
-const LINE_COUNT = 32;
+const LINE_COUNT = 24;
 const colors = { normal: '#ffffff', boost: '#ffda79', auto: '#64f7ff', slipstream: '#c7eaff' };
 
 /** clamp((speed-30)/14, 0, 1) x (boosting ? 1 : 0.5); hidden under reduced motion. */
@@ -45,25 +45,22 @@ export class SpeedLines {
     this.time += dt;
     ctx.save();
     ctx.translate(w / 2, h / 2);
-    const radius = Math.hypot(w, h) / 2;
-    const shade = ctx.createRadialGradient(0, 0, radius * 0.42, 0, 0, radius);
-    shade.addColorStop(0, 'transparent');
-    shade.addColorStop(1, '#06122c');
-    ctx.globalAlpha = opacity * 0.27;
-    ctx.fillStyle = shade;
-    ctx.fillRect(-w / 2, -h / 2, w, h);
     ctx.fillStyle = colors[mode];
-    for (let i = 0; i < LINE_COUNT; i++) {
-      const angle = i * 2.399963;
-      const t = (i * 0.75488 + this.time * (1.65 + i % 5 * 0.19)) % 1;
-      const x = Math.cos(angle) * w * 0.5, y = Math.sin(angle) * h * 0.5;
-      const start = 0.56 + t * 0.63, end = start + 0.17 + i % 4 * 0.065;
-      const width = (1.5 + t * 3) / w;
-      ctx.globalAlpha = opacity * Math.sin(Math.PI * t) * 0.79;
+    // Streaks brighten in the middle of their travel and fade at either end.
+    for (const bright of [false, true]) {
+      ctx.globalAlpha = opacity * (bright ? 0.69 : 0.24);
       ctx.beginPath();
-      ctx.moveTo(x * start, y * start);
-      ctx.lineTo(x * end - y * width, y * end + x * width);
-      ctx.lineTo(x * end + y * width, y * end - x * width);
+      for (let i = 0; i < LINE_COUNT; i++) {
+        const t = (i * 0.75488 + this.time * (1.65 + i % 5 * 0.19)) % 1;
+        if ((t >= 0.2 && t < 0.8) !== bright) continue;
+        const angle = i * 2.399963;
+        const x = Math.cos(angle) * w * 0.5, y = Math.sin(angle) * h * 0.5;
+        const start = 0.56 + t * 0.63, end = start + 0.17 + i % 4 * 0.065;
+        const width = (1.5 + t * 3) / w;
+        ctx.moveTo(x * start, y * start);
+        ctx.lineTo(x * end - y * width, y * end + x * width);
+        ctx.lineTo(x * end + y * width, y * end - x * width);
+      }
       ctx.fill();
     }
     ctx.restore();

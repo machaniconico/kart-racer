@@ -212,7 +212,7 @@ export class GameRenderer {
     this.motionQuery?.addEventListener?.('change', this.onMotionChange);
     this.renderer = options?.webgl ?? new THREE.WebGLRenderer({ canvas, antialias: !mobile, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = mobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.scene.fog = new THREE.Fog(theme.fog.color, theme.fog.near, theme.fog.far);
     const { hemisphere, sun } = theme.lighting;
     this.scene.add(new THREE.HemisphereLight(hemisphere.sky, hemisphere.ground, hemisphere.intensity));
@@ -220,7 +220,7 @@ export class GameRenderer {
     this.sun.position.set(...sun.position);
     this.sunOffset = new THREE.Vector3(...sun.offset);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.setScalar(mobile ? 1024 : 2048);
+    this.sun.shadow.mapSize.setScalar(1024);
     Object.assign(this.sun.shadow.camera, { left: -38, right: 38, top: 38, bottom: -38, near: 1, far: 230 });
     this.sun.shadow.camera.updateProjectionMatrix();
     this.sun.shadow.bias = -0.0008;
@@ -318,8 +318,7 @@ export class GameRenderer {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     const mobile = window.matchMedia('(pointer: coarse)').matches;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2));
-    this.renderer.shadowMap.type = mobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.25 : 1.5));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
