@@ -32,7 +32,9 @@ it.each([true, false])('keeps PMREM targets independent on handoff (coarse %s)',
   const a = inspect(first), b = inspect(second);
   expect(webgl.outputColorSpace).toBe(THREE.SRGBColorSpace);
   expect(webgl.toneMapping).toBe(THREE.ACESFilmicToneMapping);
-  expect(webgl.toneMappingExposure).toBeCloseTo(1.08);
+  expect(webgl.toneMappingExposure).toBeCloseTo(1.00);
+  expect(a.sun.shadow.camera).toMatchObject({ left: -28, right: 28, top: 28, bottom: -28 });
+  expect(a.sun.shadow).toMatchObject({ bias: -0.0005, normalBias: 0.035 });
   expect(setPixelRatio).toHaveBeenLastCalledWith(coarse ? 1.25 : 1.5);
   expect(webgl.shadowMap.type).toBe(THREE.PCFShadowMap);
   expect(a.sun.shadow.mapSize.toArray()).toEqual([1024, 1024]);
@@ -72,6 +74,7 @@ it('generates repeatable tiles without the DOM and isolates their GPU lifetimes'
   expect(typeof document).toBe('undefined');
   const a = courseTextures('ice'), b = courseTextures('ice');
   expect(a.map).not.toBe(b.map);
+  expect(a.map.image).toMatchObject({ width: 256, height: 256 });
   expect(a.map.image.data).toEqual(b.map.image.data);
   expect(a.map.wrapS).toBe(THREE.RepeatWrapping);
   expect(a.map.wrapT).toBe(THREE.RepeatWrapping);

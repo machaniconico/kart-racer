@@ -1,6 +1,6 @@
 // @vitest-environment node
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { KART_CLASSES } from '../sim/kartClasses';
 import { FRONT_WHEEL_INDICES } from './kartDetail';
 import { buildKartModel, updateKartModelMotion } from './kartModel';
@@ -29,6 +29,7 @@ describe('buildKartModel', () => {
     const clone = body.clone();
     wheels.forEach((wheel, index) => {
       expect(wheel.parent).toBe(body);
+      expect((wheel.material as THREE.MeshStandardMaterial).map).toBeNull();
       expect(Math.sign(wheel.position.z)).toBe(FRONT_WHEEL_INDICES.some((front) => front === index) ? 1 : -1);
       expect(Math.sign(wheel.position.x)).toBe(index < 2 ? -1 : 1);
       expect(wheel.rotation.order).toBe('YXZ');
@@ -38,6 +39,47 @@ describe('buildKartModel', () => {
       expect(clonedWheel).not.toBe(wheel);
       expect(clonedWheel?.position.equals(wheel.position)).toBe(true);
     });
+  });
+
+  it('shares a single tread atlas across player and compact tires', () => {
+    const createRadialGradient = vi.fn(() => ({ addColorStop() {} }));
+    const ctx = { fillRect() {}, strokeRect() {}, fillText() {}, createRadialGradient };
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
+    try {
+      const wheels = [false, true].flatMap(compact => buildKartModel({ color, compact }).wheels);
+      const maps = wheels.map(wheel => (wheel.material as THREE.MeshStandardMaterial).map);
+      expect(new Set(maps).size).toBe(1);
+      expect(maps[0]).toBeInstanceOf(THREE.CanvasTexture);
+      expect(maps[0]!.image).toMatchObject({ width: 128, height: 128 });
+      expect(createRadialGradient).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(KART_CLASSES)('clears the swept front tires and keeps one low shadow batch for %s', kartClass => {
+    for (const compact of [false, true]) {
+      const { body, paint } = buildKartModel({ color, kartClass, compact });
+      const meshes = meshesOf(body);
+      expect(meshes).toHaveLength(compact ? 12 : 16);
+      const casters = meshes.filter(mesh => mesh.castShadow);
+      expect(casters).toHaveLength(1);
+      const floor = new THREE.Box3().setFromObject(casters[0]!, true).min.y;
+      expect(floor).toBeGreaterThanOrEqual(0.06);
+      expect(floor).toBeLessThanOrEqual(0.12);
+
+      // Inspect the outer blade, end plates and lower lip, excluding the central nose.
+      const sweptFront = 0.94 + Math.hypot(0.42, 0.175);
+      for (const mesh of [casters[0]!, meshes.find(m => m.material === paint)!]) {
+        const pos = mesh.geometry.getAttribute('position');
+        let nearest = Infinity;
+        for (let i = 0; i < pos.count; i++) {
+          if (Math.abs(pos.getX(i)) > 0.8 && pos.getZ(i) > 0.94) nearest = Math.min(nearest, pos.getZ(i));
+        }
+        expect(Number.isFinite(nearest)).toBe(true);
+        expect(nearest).toBeGreaterThan(sweptFront + 0.06);
+      }
+    }
   });
 
   it('changes the silhouette of every class, including a thicker rear pair for accel', () => {

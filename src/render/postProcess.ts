@@ -36,7 +36,7 @@ export class PostProcessPipeline {
     const composer = this.composer = new EffectComposer(renderer);
     this.main = new ScenePass(scene, camera);
     // Composer defaults to HalfFloatType. UnrealBloomPass halves its input dimensions internally.
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.62, 0.42, 0.96);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.26, 0.36, 1.15);
     // Retain saturated hot reds and blues, but roll off near-white diffuse highlights.
     const filter = this.bloom.materialHighPassFilter;
     filter.fragmentShader = filter.fragmentShader.replace('luminance( texel.xyz )',
@@ -45,7 +45,7 @@ export class PostProcessPipeline {
     // Compress just the extracted energy, leaving the sharp HDR image intact.
     filter.fragmentShader = filter.fragmentShader.replace('mix( outputColor, texel, alpha )',
       'mix(outputColor, vec4(texel.rgb / (1. + 0.24 * luminance(texel.rgb)), texel.a), alpha)');
-    filter.uniforms.smoothWidth.value = 0.64;
+    filter.uniforms.smoothWidth.value = 0.24;
     this.output = new ShaderPass({
       uniforms: { tDiffuse: { value: null }, boost: { value: 0 }, impact: { value: 0 } },
       vertexShader: `varying vec2 vUv;
@@ -62,7 +62,8 @@ export class PostProcessPipeline {
             rgb.r = texture2D(tDiffuse, vUv + shift).r;
             rgb.b = texture2D(tDiffuse, vUv - shift).b;
           }
-          gl_FragColor = vec4(rgb * (1. - edge * boost * 0.19), 1.);
+          float gain = 1.012 - edge * (0.065 + boost * 0.19);
+          gl_FragColor = vec4(max(rgb * gain - 0.002, 0.), 1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,

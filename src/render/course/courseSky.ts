@@ -32,6 +32,7 @@ export function courseSky(theme: CourseTheme, bake = false) {
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
       }`,
     fragmentShader: `
+      ${preset === 'day' ? '#define DAY_CLOUDS' : ''}
       varying vec3 ray;
       uniform vec3 top, bottom, haze, ground, keyDir, keyTint;
       uniform float time;
@@ -62,15 +63,24 @@ export function courseSky(theme: CourseTheme, bake = false) {
             col += mix(vec3(.004,.043,.058),vec3(.05,.006,.04),cloud(p*2.)) * cloud(p*7.);
           #elif defined(STAR_FIELD)
             vec2 cell = p * 150.;
-            float star = smoothstep(.989, 1., hash21(floor(cell)));
+            float seed = hash21(floor(cell));
+            float star = smoothstep(.989, .993, seed) * (.32 + .68 * fract(seed * 531.));
             col += vec3(.65,.8,1.) * star * (1. - smoothstep(.02,.28,length(fract(cell)-.5)));
             col += vec3(.028,.014,.052) * pow(cloud(p*3.) * cloud(p*6.), 2.);
           #else
             vec2 low = p * 3. + time * vec2(.014,.003);
             vec2 high = p * 6. - time * vec2(.006,.002);
-            float veil = smoothstep(.52,.88,cloud(high)*.7+cloud(high*3.)*.3);
-            float bank = smoothstep(.43,.77,cloud(low)*.62+cloud(low*2.4)*.26+cloud(low*6.)*.12);
-            col = mix(col, bottom * 1.25, veil * .32);
+            #ifdef DAY_CLOUDS
+              float veil = smoothstep(.56,.82,cloud(high*.72)*.8+cloud(high*2.)*.2);
+              float density = cloud(low*.82)*.71 + cloud(low*2.4)*.21 + cloud(low*6.)*.08;
+              float base = smoothstep(.075,.115,d.y);
+              float bank = base * smoothstep(.46,.66,density - .22*smoothstep(.18,.48,d.y));
+              col = mix(col, bottom * 1.25, veil * .24);
+            #else
+              float veil = smoothstep(.52,.88,cloud(high)*.7+cloud(high*3.)*.3);
+              float bank = smoothstep(.43,.77,cloud(low)*.62+cloud(low*2.4)*.26+cloud(low*6.)*.12);
+              col = mix(col, bottom * 1.25, veil * .32);
+            #endif
             #ifdef SCULPTED_SKY
               vec3 rim = mix(bottom*.83,keyTint*1.65,smoothstep(.23,.83,bank));
               col = mix(col, rim, bank*.82);
@@ -79,7 +89,8 @@ export function courseSky(theme: CourseTheme, bake = false) {
             #endif
           #endif
           #ifndef MINERAL_HAZE
-          col += keyTint * (.24 * pow(sun, 8.) + .74 * pow(sun, 90.) + 6. * smoothstep(.9991,.99945,sun));
+            col += keyTint * (.14 * pow(sun, 12.) + .49 * pow(sun, 110.) + 3. * smoothstep(.9993,.9996,sun));
+            col = min(col, vec3(1.14));
           #endif
           #ifdef SCULPTED_SKY
             col = mix(haze, col, smoothstep(-.025,.085,d.y));

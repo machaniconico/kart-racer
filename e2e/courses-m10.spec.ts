@@ -23,17 +23,17 @@ function goldenPresent(testInfo: TestInfo, name: string): boolean {
   return false;
 }
 
-// Full grid and main pass (Three CPU counters with stub GL, seed 127, 1280x720).
-// Default info excludes shadows. Measure the full pass separately for the hard caps.
+// Start grid, seed 127, 1280x720. Playwright Firefox with stub GL advertising EXT_color_buffer_float.
+// Full includes shadows and HDR post-processing. Main uses the scene pass counters.
 const courses = [
-  { id: 'dunes', name: 'SIROCCO DUNES', drawCalls: 153, triangles: 109_165, main: { drawCalls: 140, triangles: 93_707 } },
-  { id: 'garden', name: 'BLOSSOM GARDEN', drawCalls: 152, triangles: 128_872, main: { drawCalls: 139, triangles: 110_580 } },
-  { id: 'speedway', name: 'THUNDER OVAL', drawCalls: 154, triangles: 101_304, main: { drawCalls: 141, triangles: 86_172 } },
-  { id: 'bayou', name: 'MOONLIT BAYOU', drawCalls: 154, triangles: 98_689, main: { drawCalls: 142, triangles: 83_593 } },
-  { id: 'cavern', name: 'CRYSTAL HOLLOW', drawCalls: 149, triangles: 101_891, main: { drawCalls: 139, triangles: 87_747 } },
-  { id: 'temple', name: 'SUNKEN TEMPLE', drawCalls: 163, triangles: 127_028, main: { drawCalls: 151, triangles: 112_664 } },
-  { id: 'serpentine', name: 'SERPENT PASS', drawCalls: 153, triangles: 131_958, main: { drawCalls: 140, triangles: 117_046 } },
-  { id: 'lunar', name: 'LUNAR BASIN', drawCalls: 159, triangles: 107_075, main: { drawCalls: 148, triangles: 92_823 } },
+  { id: 'dunes', name: 'SIROCCO DUNES', drawCalls: 167, triangles: 105_167, main: { drawCalls: 140, triangles: 90_757 } },
+  { id: 'garden', name: 'BLOSSOM GARDEN', drawCalls: 165, triangles: 121_860, main: { drawCalls: 139, triangles: 107_870 } },
+  { id: 'speedway', name: 'THUNDER OVAL', drawCalls: 168, triangles: 98_372, main: { drawCalls: 141, triangles: 83_758 } },
+  { id: 'bayou', name: 'MOONLIT BAYOU', drawCalls: 168, triangles: 95_481, main: { drawCalls: 142, triangles: 81_041 } },
+  { id: 'cavern', name: 'CRYSTAL HOLLOW', drawCalls: 163, triangles: 99_159, main: { drawCalls: 139, triangles: 85_433 } },
+  { id: 'temple', name: 'SUNKEN TEMPLE', drawCalls: 177, triangles: 124_160, main: { drawCalls: 151, triangles: 110_298 } },
+  { id: 'serpentine', name: 'SERPENT PASS', drawCalls: 162, triangles: 128_802, main: { drawCalls: 135, triangles: 114_546 } },
+  { id: 'lunar', name: 'LUNAR BASIN', drawCalls: 173, triangles: 104_313, main: { drawCalls: 148, triangles: 90_515 } },
 ] as const satisfies readonly {
   id: string; name: string; drawCalls: number; triangles: number; main: { drawCalls: number; triangles: number };
 }[];

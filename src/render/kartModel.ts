@@ -24,18 +24,61 @@ type Point = readonly [number, number, number];
 type PlanPoint = readonly [number, number];
 
 const PROFILES = {
-  balanced: { tip: 1.64, chin: 0.34, pod: 0.86, wing: 1.00, wingY: 1.24, pipe: 0.12, rear: 0.43, rearWidth: 0.37 },
-  speed: { tip: 2.03, chin: 0.22, pod: 0.82, wing: 1.33, wingY: 1.03, pipe: 0.175, rear: 0.43, rearWidth: 0.39 },
-  accel: { tip: 1.42, chin: 0.41, pod: 0.91, wing: 0.93, wingY: 1.21, pipe: 0.13, rear: 0.51, rearWidth: 0.52 },
-  handling: { tip: 1.65, chin: 0.35, pod: 0.88, wing: 1.44, wingY: 1.52, pipe: 0.12, rear: 0.43, rearWidth: 0.37 },
+  balanced: { tip: 1.97, chin: 0.34, pod: 0.86, wing: 1.00, wingY: 1.24, pipe: 0.12, rear: 0.43, rearWidth: 0.37 },
+  speed: { tip: 2.19, chin: 0.22, pod: 0.82, wing: 1.33, wingY: 1.03, pipe: 0.175, rear: 0.43, rearWidth: 0.39 },
+  accel: { tip: 1.82, chin: 0.41, pod: 0.91, wing: 0.93, wingY: 1.21, pipe: 0.13, rear: 0.51, rearWidth: 0.52 },
+  handling: { tip: 1.96, chin: 0.35, pod: 0.88, wing: 1.44, wingY: 1.52, pipe: 0.12, rear: 0.43, rearWidth: 0.37 },
 } satisfies Record<KartClass, Record<string, number>>;
 
-const METAL = { roughness: 0.24, metalness: 0.82 };
+const METAL = { roughness: 0.24, metalness: 0.88, envMapIntensity: 1.15 };
+
+// With scene.environment, Three replaces envMapIntensity with the scene value.
+// Keep the shared PMREM and apply the finish's own intensity inside the IBL chunk.
+function reflectiveFinish(options: THREE.MeshStandardMaterialParameters) {
+  const material = new THREE.MeshStandardMaterial(options);
+  material.onBeforeCompile = shader => {
+    shader.uniforms.finishIntensity = { value: material.envMapIntensity };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <envmap_physical_pars_fragment>', 'uniform float finishIntensity;\n' +
+        THREE.ShaderChunk.envmap_physical_pars_fragment.replaceAll('envMapIntensity', 'finishIntensity'))
+      .replace('#include <opaque_fragment>', 'outgoingLight = min(outgoingLight - totalEmissiveRadiance, vec3(1.14)) + totalEmissiveRadiance;\n#include <opaque_fragment>');
+  };
+  return material;
+}
+
+let tread: THREE.CanvasTexture | undefined;
+function tireTexture() {
+  if (typeof document === 'undefined') return null;
+  if (tread) return tread;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx?.createRadialGradient) return null;
+  // Upper half wraps around the tread. Lower half holds the two circular caps.
+  ctx.fillStyle = '#f9f9f9';
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.fillStyle = '#adadad';
+  for (const y of [12, 25, 37, 50]) ctx.fillRect(0, y, 128, 2);
+  for (let x = 0; x < 128; x += 4) {
+    ctx.fillRect(x, 3, 1, 11);
+    ctx.fillRect(x + 2, 50, 1, 11);
+  }
+  const wall = ctx.createRadialGradient(64, 96, 0, 64, 96, 31);
+  wall.addColorStop(0.65, '#ffffff');
+  wall.addColorStop(0.74, '#a3a3a3');
+  wall.addColorStop(0.91, '#fafafa');
+  wall.addColorStop(1, '#bcbcbc');
+  ctx.fillStyle = wall;
+  ctx.fillRect(0, 64, 128, 64);
+  tread = new THREE.CanvasTexture(canvas);
+  tread.colorSpace = THREE.SRGBColorSpace;
+  return tread;
+}
 
 function liveryTexture(number: number | undefined): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 256;
+  canvas.width = canvas.height = 512;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   const raceNumber = typeof number === 'number' && Number.isFinite(number)
@@ -43,22 +86,22 @@ function liveryTexture(number: number | undefined): THREE.CanvasTexture | null {
 
   // Neutral base leaves paint.color available for live team recoloring.
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillRect(0, 0, 512, 512);
   ctx.fillStyle = '#252a30';
-  ctx.fillRect(100, 0, 56, 256);
+  ctx.fillRect(200, 0, 112, 512);
   ctx.fillStyle = '#d0d3d8';
-  ctx.fillRect(99, 0, 4, 256);
-  ctx.fillRect(153, 0, 4, 256);
+  ctx.fillRect(198, 0, 8, 512);
+  ctx.fillRect(306, 0, 8, 512);
   ctx.fillStyle = '#111318';
-  ctx.fillRect(81, 88, 94, 78);
+  ctx.fillRect(162, 176, 188, 156);
   ctx.strokeStyle = '#e4e6ea';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(83, 90, 90, 74);
+  ctx.lineWidth = 6;
+  ctx.strokeRect(166, 180, 180, 148);
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 63px sans-serif';
+  ctx.font = 'bold 126px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(String(raceNumber), 128, 131);
+  ctx.fillText(String(raceNumber), 256, 262);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
@@ -68,7 +111,7 @@ function liveryTexture(number: number | undefined): THREE.CanvasTexture | null {
 function primitives(compact: boolean) {
   function bevel(shape: THREE.Shape, depth: number, edge: number): THREE.ExtrudeGeometry {
     return new THREE.ExtrudeGeometry(shape, {
-      depth, bevelEnabled: true, bevelThickness: edge, bevelSize: edge, bevelSegments: compact ? 1 : 3, curveSegments: compact ? 1 : 8,
+      depth, bevelEnabled: true, bevelThickness: edge, bevelSize: edge, bevelSegments: compact ? 1 : 3, curveSegments: compact ? 1 : 7,
     });
   }
 
@@ -124,6 +167,14 @@ function noseUV(geometry: THREE.BufferGeometry, tip: number, withLivery: boolean
 function makeWheel(x: number, z: number, radius: number, width: number, rubber: THREE.MeshStandardMaterial,
   rim: THREE.MeshStandardMaterial, compact: boolean): THREE.Mesh {
   const tire = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, compact ? 12 : 22), rubber);
+  if (rubber.map) {
+    const { uv, normal } = tire.geometry.attributes;
+    for (let i = 0; i < uv.count; i++) {
+      const u = uv.getX(i), v = uv.getY(i);
+      if (normal.getY(i) === 0) uv.setXY(i, u, 0.52 + v * 0.46);
+      else uv.setXY(i, 0.5 + (u - 0.5) * 0.48, 0.25 + (v - 0.5) * 0.48);
+    }
+  }
   tire.rotation.order = 'YXZ';
   tire.rotation.z = Math.PI / 2;
   tire.position.set(x, radius, z);
@@ -131,11 +182,22 @@ function makeWheel(x: number, z: number, radius: number, width: number, rubber: 
   const face = sign * width / 2;
   const r = radius * 0.72;
   if (compact) {
-    const wheel = bake([
-      tint(tire.geometry, 0x181a1e),
-      tint(new THREE.CylinderGeometry(r, r, 0.024, 12).translate(0, face, 0), 0x505968),
-      tint(new THREE.CylinderGeometry(r * 0.4, r * 0.4, 0.065, 8).translate(0, face, 0), 0xbfcad4),
-    ], rubber);
+    // Flat outward-facing details replace the two capped cylinders in the AI batch.
+    const details = [
+      tint(new THREE.RingGeometry(r * 0.82, r, 12), 0xbfcad4),
+      tint(new THREE.RingGeometry(r * 0.74, r * 0.82, 12), 0xfdb75a),
+      tint(new THREE.CircleGeometry(r * 0.25, 8).translate(0, 0, 0.006), 0xa6bbcd),
+    ];
+    for (let i = 0; i < 5; i++) {
+      details.push(tint(new THREE.PlaneGeometry(0.055, r * 0.65)
+        .translate(0, r * 0.51, 0.003).rotateZ(i * Math.PI * 2 / 5), 0xd9e3ed));
+    }
+    for (const part of details) {
+      const uv = part.getAttribute('uv');
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5, 0.25);
+      part.rotateX(-sign * Math.PI / 2).translate(0, face + sign * 0.012, 0);
+    }
+    const wheel = bake([tint(tire.geometry, 0x22262b), ...details], rubber);
     wheel.rotation.copy(tire.rotation);
     wheel.position.copy(tire.position);
     return wheel;
@@ -174,8 +236,8 @@ function addDriver(body: THREE.Group, color: number, dark: THREE.BufferGeometry[
   const stripe = new THREE.SphereGeometry(1, compact ? 2 : 6, compact ? 7 : 14, Math.PI / 2 - 0.17, 0.34, 0.03, Math.PI - 0.06)
     .scale(0.389, 0.405, 0.375).translate(0, 0.32, 0);
   const rearStripe = stripe.clone().rotateY(Math.PI);
-  const helmet = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.27, metalness: 0.25 });
-  const visor = new THREE.MeshStandardMaterial({ color: 0x111d2b, roughness: 0.11, metalness: 0.48 });
+  const helmet = reflectiveFinish({ vertexColors: true, roughness: 0.38, metalness: 0.12 });
+  const visor = reflectiveFinish({ color: 0x101824, roughness: 0.09, metalness: 0.18, envMapIntensity: 1.45 });
   const visorGeometry = new THREE.SphereGeometry(1, compact ? 10 : 22, compact ? 7 : 14, 0.30, Math.PI - 0.60, 1.12, 0.76)
     .scale(0.390, 0.410, 0.382).translate(0, 0.32, 0.019);
   driverHead.add(bake([tint(shellGeometry, color), tint(stripe, 0xffefc5), tint(rearStripe, 0xffefc5)], helmet),
@@ -202,19 +264,23 @@ export function buildKartModel({ color, kartClass, number, compact = false }: Ka
   root.rotation.order = 'YXZ';
   const body = new THREE.Group();
   root.add(body);
-  const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.28, metalness: 0.22, map: liveryTexture(number) });
+  const paint = reflectiveFinish({ color, roughness: 0.30, metalness: 0.14, envMapIntensity: 0.95, map: liveryTexture(number) });
   const carbon = new THREE.MeshStandardMaterial({ color: 0x20262e, roughness: 0.54, metalness: 0.19 });
-  const alloy = new THREE.MeshStandardMaterial({ color: 0xabb7c6, ...METAL });
-  const rubber = new THREE.MeshStandardMaterial({ color: compact ? 0xffffff : 0x181a1e, vertexColors: compact, roughness: 0.85 });
-  const rim = compact ? rubber : new THREE.MeshStandardMaterial({ vertexColors: true, ...METAL });
-  const tailLight = new THREE.MeshStandardMaterial({ color: 0x9c182c, emissive: 0xff2437, emissiveIntensity: 0.25 });
-  const exhaustCore = new THREE.MeshStandardMaterial({ color: 0x32191c, emissive: 0xff6820, emissiveIntensity: 0.1 });
+  const alloy = reflectiveFinish({ color: 0xabb7c6, ...METAL, roughness: 0.30 });
+  const rubber = new THREE.MeshStandardMaterial({ color: compact ? 0xffffff : 0x22262b, vertexColors: compact,
+    roughness: 0.86, metalness: 0, map: tireTexture() });
+  const rim = compact ? rubber : reflectiveFinish({ vertexColors: true, ...METAL });
+  const tailLight = new THREE.MeshStandardMaterial({ color: 0xc81c2e, emissive: 0xff2838, emissiveIntensity: 0.25 });
+  const exhaustCore = new THREE.MeshStandardMaterial({
+    color: 0x141518, roughness: 0.95, metalness: 0, emissive: 0xff6820, emissiveIntensity: 0.1,
+  });
 
   const nose = shell([[-0.49, 0.09], [0.49, 0.09], [p.chin, p.tip - 0.16], [p.chin * 0.68, p.tip],
     [-p.chin * 0.68, p.tip], [-p.chin, p.tip - 0.16]], 0.73, 0.22, 0.065);
   const painted = [nose];
   const dark = [
-    shell([[-0.72, -1.32], [0.72, -1.32], [0.86, -0.32], [0.63, 1.16], [-0.63, 1.16], [-0.86, -0.32]], 0.37, 0.24, 0.065),
+    new THREE.BoxGeometry(1.33, 0.06, 2.24).translate(0, 0.11, -0.08),
+    shell([[-0.72, -1.32], [0.72, -1.32], [0.86, -0.32], [0.63, 1.16], [-0.63, 1.16], [-0.86, -0.32]], 0.2, 0.41, 0.065),
     shell([[-0.95, -1.58], [0.95, -1.58], [0.63, -1.13], [-0.63, -1.13]], 0.41, 0.085, 0.035),
   ];
   const metal: THREE.BufferGeometry[] = [];
@@ -224,8 +290,11 @@ export function buildKartModel({ color, kartClass, number, compact = false }: Ka
     [-span, z - chord * 0.42], [-span * 0.92, z + chord * 0.58], [0, z + chord * 0.35],
     [span * 0.92, z + chord * 0.58], [span, z - chord * 0.42],
   ], y, 0.064, 0.035);
-  const frontZ = p.tip - 0.30;
-  const frontSpan = kind === 'handling' ? 1.15 : 0.98;
+  // At full lock the tire reaches z <= 0.94 + hypot(0.42, 0.175).
+  // Leave room for the lower blade's setback, chord and bevel as well.
+  const frontZ = p.tip - 0.10;
+  dark.push(new THREE.BoxGeometry(0.26, 0.2, 0.22).translate(0, 0.64, frontZ));
+  const frontSpan = kind === 'handling' ? 1.18 : 1.06;
   painted.push(wing(frontSpan, 0.51, frontZ, 0.39), wing(p.wing, p.wingY, -1.36, 0.46));
   if (kind === 'handling') painted.push(wing(p.wing - 0.06, p.wingY - 0.24, -1.42, 0.32));
   dark.push(wing(frontSpan + 0.025, 0.465, frontZ - 0.02, 0.43));

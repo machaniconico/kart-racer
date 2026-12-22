@@ -46,5 +46,5 @@ export function courseLighting(renderer: THREE.WebGLRenderer, scene: THREE.Scene
 export function configureOutput(renderer: THREE.WebGLRenderer, theme: CourseTheme) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = theme.lighting.exposure ?? (skyPreset(theme) === 'day' ? 1.08 : 1.13);
+  renderer.toneMappingExposure = theme.lighting.exposure ?? (skyPreset(theme) === 'day' ? 1.00 : 1.13);
 }

@@ -23,13 +23,13 @@ function goldenPresent(testInfo: TestInfo, name: string): boolean {
   return false;
 }
 
-// Full grid and main pass (Three CPU counters with stub GL, seed 127, 1280x720).
-// Default info excludes shadows. Measure the full pass separately for the hard caps.
+// Start grid, seed 127, 1280x720. Playwright Firefox with stub GL advertising EXT_color_buffer_float.
+// Full includes shadows and HDR post-processing. Main uses the scene pass counters.
 const courses = [
-  { id: 'summit', name: 'SUMMIT DROP', drawCalls: 149, triangles: 115_104, main: { drawCalls: 139, triangles: 100_960 } },
-  { id: 'chasm', name: 'CHASM LEAP', drawCalls: 151, triangles: 103_945, main: { drawCalls: 140, triangles: 89_255 } },
-  { id: 'velodrome', name: 'WALL BOWL', drawCalls: 148, triangles: 131_192, main: { drawCalls: 137, triangles: 116_948 } },
-  { id: 'spire', name: 'SKY SPIRE', drawCalls: 155, triangles: 93_718, main: { drawCalls: 143, triangles: 76_930 } },
+  { id: 'summit', name: 'SUMMIT DROP', drawCalls: 163, triangles: 112_394, main: { drawCalls: 139, triangles: 98_668 } },
+  { id: 'chasm', name: 'CHASM LEAP', drawCalls: 165, triangles: 100_843, main: { drawCalls: 140, triangles: 86_753 } },
+  { id: 'velodrome', name: 'WALL BOWL', drawCalls: 162, triangles: 128_430, main: { drawCalls: 137, triangles: 114_604 } },
+  { id: 'spire', name: 'SKY SPIRE', drawCalls: 169, triangles: 90_474, main: { drawCalls: 143, triangles: 74_360 } },
 ] as const satisfies readonly {
   id: string; name: string; drawCalls: number; triangles: number; main: { drawCalls: number; triangles: number };
 }[];

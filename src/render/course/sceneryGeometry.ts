@@ -994,21 +994,26 @@ export function grandstand(accent: number, stripe: number, depth: number) {
       box(7, 0.25, 20, 0, 6.5, 0, 0xf0ede0).rotateZ(-0.09).translate(-0.58, 0, 0),
       box(0.2, 0.52, 20, -3.45, 6.7, 0, accent),
     ];
+  // Compress the crowd palette toward a shared midtone before baking vertex colors.
+  const midtone = new THREE.Color(0x858991);
   const jerseys = [stripe, 0xffbb41, 0x407abc, accent, 0xff624d, 0xfff4e2];
   for (let row = 0; row < 5; row++) {
     const x = -2.4 + row * 1.15,
       y = 1 + row * 0.61;
+    const shaded = (hex: number) => new THREE.Color(hex).lerp(midtone, 0.30).multiplyScalar(1 - row * 0.05).getHex();
+    const shirts = jerseys.map(shaded);
+    const faces = [shaded(0xe7ad78), shaded(0x835338)];
     parts.push(
       box(1.2, y, 19, x, y / 2, 0, 0x8595a3),
-      box(0.11, 0.16, 19, x - 0.6, y, 0, row % 2 ? stripe : accent)
+      box(0.11, 0.16, 19, x - 0.6, y, 0, shaded(row % 2 ? stripe : accent))
     );
     for (let seat = 0; seat < 21; seat++) {
       if (seat % 7 === 3 || (seat * 7 + row * 5) % 13 === 0) continue;
       const h = 0.48 + ((seat * 3 + row) % 5) * 0.06,
         z = (seat - 10) * 0.87;
       parts.push(
-        box(0.46, h, 0.59, x, y + h / 2, z, jerseys[(seat * 5 + row * row) % jerseys.length]),
-        box(0.33, 0.32, 0.34, x - 0.05, y + h + 0.15, z, (seat + row) % 3 ? 0xe7ad78 : 0x835338)
+        box(0.46, h, 0.59, x, y + h / 2, z, shirts[(seat * 5 + row * row) % shirts.length]),
+        box(0.33, 0.32, 0.34, x - 0.05, y + h + 0.15, z, (seat + row) % 3 ? faces[0] : faces[1])
       );
     }
   }

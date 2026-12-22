@@ -5,7 +5,7 @@ import { courseTextures, type Finish } from './courseTextures';
 const recipes: Record<Finish, [number, number, number, number]> = {
   facade: [0.35, 0.46, 0.34, 0.8],
   wood: [0.69, 0, 0.37, 0], water: [0.26, 0, 0.61, 0], sand: [0.97, 0, 0.54, 0],
-  asphalt: [0.89, 0, 0.32, 0], shoulder: [0.98, 0, 0.48, 0], ground: [1, 0, 0.47, 0],
+  asphalt: [0.84, 0, 0.22, 0], shoulder: [0.98, 0, 0.48, 0], ground: [1, 0, 0.47, 0],
   dirt: [1, 0, 0.64, 0], rock: [0.94, 0, 0.54, 0], ice: [0.32, 0, 0.14, 0], boost: [0.4, 0.1, 0.3, 1.4],
   jump: [0.66, 0, 0.3, 0.45], concrete: [0.95, 0, 0.4, 0], metal: [0.39, 0.74, 0.13, 0],
   paint: [0.64, 0.05, 0.18, 0], pit: [0.8, 0, 0.6, 0], lava: [0.74, 0, 0.65, 2.6],
@@ -51,10 +51,9 @@ export class CourseMaterials {
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvVerge = verge;');
       shader.fragmentShader = 'varying float vVerge;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
         #include <map_fragment>
-        float apron = 1.0 - smoothstep(1.02, 1.12, vVerge);
-        float seam = 1.0 - smoothstep(0.015, 0.055, abs(vVerge - 1.01));
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55 + vec3(0.08), apron);
-        diffuseColor.rgb *= 1.0 - 0.4 * seam;
+        float apron = 1.0 - smoothstep(0.86, 1.18, vVerge);
+        float seam = 1.0 - smoothstep(0.025, 0.19, abs(vVerge - 0.98));
+        diffuseColor.rgb *= 1.0 - 0.18 * apron - 0.31 * seam;
       `);
     };
     if (finish === 'water' || finish === 'lava' || finish === 'boost') {

@@ -25,17 +25,17 @@ function goldenPresent(testInfo: TestInfo, name: string): boolean {
   return false;
 }
 
-// Full grid and main pass (Three CPU counters with stub GL, seed 127, 1280x720).
-// Default info excludes shadows. Measure the full pass separately for the hard caps.
+// Start grid, seed 127, 1280x720. Playwright Firefox with stub GL advertising EXT_color_buffer_float.
+// Full includes shadows and HDR post-processing. Main uses the scene pass counters.
 const courses = [
-  { id: 'meadow', name: 'MEADOW LOOP', drawCalls: 152, triangles: 129_558, main: { drawCalls: 141, triangles: 115_334 } },
-  { id: 'canyon', name: 'SUNSCAR CANYON', drawCalls: 166, triangles: 137_821, main: { drawCalls: 154, triangles: 123_297 } },
-  { id: 'snowpeak', name: 'FROSTBITE PEAK', drawCalls: 152, triangles: 126_772, main: { drawCalls: 141, triangles: 112_436 } },
-  { id: 'neon', name: 'NEON NIGHTLINE', drawCalls: 164, triangles: 119_374, main: { drawCalls: 154, triangles: 105_230 } },
-  { id: 'harbor', name: 'TIDEWATER HARBOR', drawCalls: 157, triangles: 121_888, main: { drawCalls: 146, triangles: 107_484 } },
-  { id: 'forest', name: 'MOSSWOOD TRAIL', drawCalls: 156, triangles: 135_498, main: { drawCalls: 146, triangles: 121_354 } },
-  { id: 'volcano', name: 'EMBER CALDERA', drawCalls: 157, triangles: 139_120, main: { drawCalls: 145, triangles: 124_214 } },
-  { id: 'skyline', name: 'STRATOS CITY', drawCalls: 162, triangles: 127_514, main: { drawCalls: 152, triangles: 113_370 } },
+  { id: 'meadow', name: 'MEADOW LOOP', drawCalls: 165, triangles: 126_722, main: { drawCalls: 141, triangles: 112_996 } },
+  { id: 'canyon', name: 'SUNSCAR CANYON', drawCalls: 179, triangles: 133_311, main: { drawCalls: 154, triangles: 119_494 } },
+  { id: 'snowpeak', name: 'FROSTBITE PEAK', drawCalls: 165, triangles: 123_752, main: { drawCalls: 141, triangles: 110_026 } },
+  { id: 'neon', name: 'NEON NIGHTLINE', drawCalls: 178, triangles: 119_622, main: { drawCalls: 154, triangles: 105_896 } },
+  { id: 'harbor', name: 'TIDEWATER HARBOR', drawCalls: 171, triangles: 118_958, main: { drawCalls: 146, triangles: 105_076 } },
+  { id: 'forest', name: 'MOSSWOOD TRAIL', drawCalls: 170, triangles: 132_766, main: { drawCalls: 146, triangles: 119_040 } },
+  { id: 'volcano', name: 'EMBER CALDERA', drawCalls: 171, triangles: 135_224, main: { drawCalls: 145, triangles: 120_990 } },
+  { id: 'skyline', name: 'STRATOS CITY', drawCalls: 176, triangles: 124_782, main: { drawCalls: 152, triangles: 111_056 } },
 ] as const satisfies readonly {
   id: string; name: string; drawCalls: number; triangles: number; main: { drawCalls: number; triangles: number };
 }[];

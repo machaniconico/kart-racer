@@ -14,7 +14,7 @@ export const meadow: CourseTheme = {
   sky: { preset: 'day' },
   colors: {
     sky: 0xa3dce6, skyTop: 0x299dec, skyBottom: 0x9cdefd,
-    ground: 0x82c767, road: 0x596d73, shoulder: 0x98cf64, line: 0xf8f6d8,
+    ground: 0x629e4c, road: 0x455359, shoulder: 0x72ab4e, line: 0xf8f6d8,
     curb: [0xeb695f, 0xfff1d1], rail: 0xe9eee0, post: 0x547e6d, dash: 0xaab8b4,
     gate: 0x175c50, bannerBackground: '#175c50', bannerText: '#ffffff',
     checker: [0xffffee, 0x203a3d], signBackground: '#fff0aa', signText: '#184f43',
@@ -22,15 +22,15 @@ export const meadow: CourseTheme = {
     barrier: 0x927050,
     dust: 0xb8d48c,
   },
-  fog: { color: 0xb4e1df, near: 170, far: 460 },
+  fog: { color: 0xaed4dc, near: 210, far: 540 },
   lighting: {
-    hemisphere: { sky: 0xe5faff, ground: 0x6d965b, intensity: 2.25 },
-    sun: { color: 0xfff1d4, intensity: 2.25, position: [70, 100, 40], offset: [55, 85, 35] },
+    hemisphere: { sky: 0xd8f3ff, ground: 0x45633d, intensity: 1.35 },
+    sun: { color: 0xfff1d4, intensity: 2.45, position: [70, 100, 40], offset: [55, 85, 35] },
   },
   // Approach signs sit between the 24 gates, ahead of the main bends.
   signFractions: [2.25 / 24, 5.25 / 24, 9.25 / 24, 13.25 / 24, 15.25 / 24, 18.25 / 24, 22.25 / 24],
   budget: { trees: 240, rocks: 72, flowers: 192 },
-  atmosphere: { kind: 'pollen', color: 0xfff8c4, secondaryColor: 0xe8ffd1, count: 110, size: 0.42, fallSpeed: 0.5, driftSpeed: 1.4, opacity: 0.65 },
+  atmosphere: { kind: 'pollen', color: 0xfff8c4, secondaryColor: 0xe8ffd1, count: 110, size: 0.26, fallSpeed: 0.5, driftSpeed: 1.4, opacity: 0.38 },
   buildProps,
   buildLandmarks(track, scene) {
     anchors(track, scene, 'meadow:field-arch', kit.arch(), [86, track.length * 0.54], 1, 4, 1.45);

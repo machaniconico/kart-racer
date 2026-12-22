@@ -643,15 +643,15 @@ describe('MEADOW appearance regression', () => {
     const ribbons = group.children.filter((object): object is THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> =>
       object instanceof THREE.Mesh && /^(road$|shoulder:|ground:|line:|surface:)/.test(object.name));
     expect(ribbons.map(mesh => mesh.material.color.getHex())).toEqual([
-      0x596d73, 0x98cf64, 0x82c767, 0xf8f6d8, 0x98cf64, 0x82c767, 0xf8f6d8,
+      0x455359, 0x72ab4e, 0x629e4c, 0xf8f6d8, 0x72ab4e, 0x629e4c, 0xf8f6d8,
       0x99683f, 0xffbe62,
     ]);
     expect(meadow.colors.curb).toEqual([0xeb695f, 0xfff1d1]);
     expect(meadow.colors.sky).toBe(0xa3dce6);
-    expect(meadow.fog).toEqual({ color: 0xb4e1df, near: 170, far: 460 });
+    expect(meadow.fog).toEqual({ color: 0xaed4dc, near: 210, far: 540 });
     expect(meadow.lighting).toEqual({
-      hemisphere: { sky: 0xe5faff, ground: 0x6d965b, intensity: 2.25 },
-      sun: { color: 0xfff1d4, intensity: 2.25, position: [70, 100, 40], offset: [55, 85, 35] },
+      hemisphere: { sky: 0xd8f3ff, ground: 0x45633d, intensity: 1.35 },
+      sun: { color: 0xfff1d4, intensity: 2.45, position: [70, 100, 40], offset: [55, 85, 35] },
     });
     const skyMaterial = sky.material as THREE.ShaderMaterial;
     expect(skyMaterial.uniforms.top.value.getHex()).toBe(0x299dec);
@@ -1016,7 +1016,8 @@ describe('variable widths and batched barriers', () => {
   });
 
   it('temple reads as a jungle ruin: distinct ground and 3+ scenery kinds meadow lacks (M12-03)', () => {
-    const hsl = (hex: number) => new THREE.Color(hex).getHSL({ h: 0, s: 0, l: 0 });
+    // Compare the authored palette in display sRGB, where HSL lightness is defined.
+    const hsl = (hex: number) => new THREE.Color(hex).getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
     const a = hsl(temple.colors.ground), b = hsl(meadow.colors.ground);
     const hueDiff = Math.min(Math.abs(a.h - b.h), 1 - Math.abs(a.h - b.h)) * 360;
     expect(hueDiff >= 25 || Math.abs(a.l - b.l) >= 0.12).toBe(true);

@@ -27,13 +27,13 @@ export const neon: CourseTheme = {
   fog: { color: 0x27243e, near: 160, far: 450 },
   lighting: {
     exposure: 1.18, environmentIntensity: 0.84,
-    hemisphere: { sky: 0x98b9ff, ground: 0x433256, intensity: 1.45 },
-    sun: { color: 0xc3d7ff, intensity: 0.85, position: [70, 100, 40], offset: [55, 85, 35] },
+    hemisphere: { sky: 0x8ea4ff, ground: 0x1d3b52, intensity: 1.18 },
+    sun: { color: 0xc3d7ff, intensity: 1.15, position: [-60, 75, 55], offset: [-52, 62, 48] },
   },
   // Advance notices for the rooftop hairpin, narrow street, island and chicane.
   signFractions: [0.19, 0.46, 0.59, 0.72],
   budget: { trees: 0, rocks: 0, flowers: 0 },
-  atmosphere: { kind: 'neonRain', color: 0x52f2ff, secondaryColor: 0xff5fd2, count: 150, size: 0.45, fallSpeed: 7.5, driftSpeed: 0.9, opacity: 0.72 },
+  atmosphere: { kind: 'neonRain', color: 0x52f2ff, secondaryColor: 0xff5fd2, count: 150, size: 0.28, fallSpeed: 7.5, driftSpeed: 0.9, opacity: 0.42 },
   buildProps,
   buildLandmarks,
 };
@@ -69,7 +69,7 @@ function buildProps(track: Track, scene: THREE.Group, _budget: CourseTheme['budg
     for (const block of nearest.slice(0, 2)) block.height = 92;
   }
   const glass = materials.get('facade', 0x63b4ff, THREE.FrontSide, true).clone();
-  glass.emissiveIntensity = 1.65;
+  glass.emissiveIntensity = 0.72;
   const tower = kit.cityBlocks(scene, count, ['neon:buildings','neon:frames','neon:signs'], [
     glass, kit.finish(0x889bd8, 0.32, 0.72), new THREE.MeshBasicMaterial({ toneMapped: false }),
   ]);
@@ -87,7 +87,8 @@ function buildLandmarks(track: Track, scene: THREE.Group, materials = new Course
   const road = scene.getObjectByName('road') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   if (road) {
     road.material = road.material.clone();
-    road.material.roughness = 0.43;
+    road.material.roughness = 0.45;
+    road.material.normalScale.setScalar(0.09);
   }
   const entrance = sampleTrack(track, NEON_TUNNEL.from);
   const exit = sampleTrack(track, NEON_TUNNEL.to);

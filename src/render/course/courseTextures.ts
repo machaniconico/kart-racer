@@ -3,11 +3,36 @@ import * as THREE from 'three';
 export type Finish = 'facade' | 'asphalt' | 'shoulder' | 'ground' | 'dirt' | 'rock' | 'ice' | 'boost' | 'jump'
   | 'wood' | 'water' | 'sand' | 'concrete' | 'metal' | 'paint' | 'pit' | 'lava' | 'hazard' | 'spin';
 
-const size = 128;
+const size = 256;
 const tau = 2 * Math.PI;
 const fract = (x: number) => x - Math.floor(x);
-const byte = (x: number) => Math.round(255 * THREE.MathUtils.clamp(x, 0, 1));
-const index = (x: number, y: number) => ((y + size) % size) * size + (x + size) % size;
+const byte = (x: number) => (255 * Math.min(1, Math.max(0, x)) + 0.5) | 0;
+const index = (x: number, y: number) => (y & (size - 1)) * size + (x & (size - 1));
+
+// All finishes use the same deterministic lattice and independent grain sequence.
+const field = new Float32Array(size * size);
+const grains = new Float32Array(field.length);
+let seed = 797;
+for (const layer of [field, grains]) {
+  for (let i = 0; i < layer.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    layer[i] = seed / 4294967296 - (layer === grains ? 0.5 : 0);
+  }
+}
+
+function encodeNormals(height: Float32Array, normal: Uint8Array) {
+  for (let i = 0; i < height.length; i++) {
+    const x = i % size, y = Math.floor(i / size);
+    const dx = height[index(x - 1, y)] - height[index(x + 1, y)];
+    const dy = height[index(x, y - 1)] - height[index(x, y + 1)];
+    const scale = 127.5 / Math.sqrt(dx * dx + dy * dy + 1);
+    const j = i * 4;
+    normal[j] = 128 + dx * scale;
+    normal[j + 1] = 128 + dy * scale;
+    normal[j + 2] = 128 + scale;
+    normal[j + 3] = 255;
+  }
+}
 
 // Cache only immutable CPU pixels. GPU textures always belong to one course.
 function generate(finish: Finish) {
@@ -15,36 +40,43 @@ function generate(finish: Finish) {
   const color = new Uint8Array(height.length * 4);
   const normal = new Uint8Array(color.length);
   const packed = new Uint8Array(color.length);
-  let seed = 797;
-  function random() {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
-  }
-  const field = Float32Array.from(height, random);
+  const needsBroad = ['facade', 'water', 'wood', 'sand', 'dirt', 'rock', 'ice', 'concrete', 'pit', 'lava'].includes(finish);
+  const needsGrit = needsBroad || finish === 'shoulder' || finish === 'paint';
   // Periodic interpolated value noise at power-of-two cell sizes.
   function noise(x: number, y: number, step: number) {
-    const a = x - x % step, b = y - y % step;
-    const row = (j: number) => THREE.MathUtils.lerp(field[index(a, j)], field[index(a + step, j)], (x - a) / step);
-    return THREE.MathUtils.lerp(row(b), row(b + step), (y - b) / step) - 0.5;
+    const a = x & -step, b = y & -step;
+    const t = (x - a) / step;
+    const top = THREE.MathUtils.lerp(field[index(a, b)], field[index(a + step, b)], t);
+    const bottom = THREE.MathUtils.lerp(field[index(a, b + step)], field[index(a + step, b + step)], t);
+    return THREE.MathUtils.lerp(top, bottom, (y - b) / step) - 0.5;
   }
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    const i = index(x, y), u = x / size, v = y / size;
-    const grain = random() - 0.5, broad = noise(x, y, 32), grit = noise(x, y, 4);
-    const wear = Math.cos(tau * 2 * u + 0.18 * Math.sin(tau * v));
+  for (let i = 0; i < height.length; i++) {
+    const x = i % size, y = Math.floor(i / size);
+    const u = x / size, v = y / size;
+    const grain = grains[i];
+    const broad = needsBroad ? noise(x, y, 32) : 0;
+    const grit = needsGrit ? noise(x, y, 4) : 0;
     let h = grain * 0.5, light = 0.96 + grain * 0.07, rough = 0.91 + grain * 0.16;
     switch (finish) {
       case 'facade': {
-        const frame = x % 16 < 2 || y % 8 < 2;
-        const occupied = field[index(x - x % 16, y - y % 8)] > 0.69;
+        const frame = x % 32 < 4 || y % 16 < 4;
+        const occupied = field[index(x - x % 32, y - y % 16)] > 0.69;
         light = frame ? 0.12 : occupied ? 0.96 : 0.32 + broad * 0.23;
         rough = frame ? 1 : 0.48;
         h = frame ? 0.75 : 0;
         break;
       }
-      case 'asphalt':
-        light = 0.92 + grain * 0.15 + grit * 0.08 - wear * 0.025;
-        rough -= 0.07 * wear;
+      case 'asphalt': {
+        // V follows travel. Two polished wheel paths per five-metre repeat.
+        const lateral = Math.abs(u - 0.5);
+        const wear = 1 - THREE.MathUtils.smoothstep(Math.abs(lateral - 0.20), 0.006, 0.115);
+        const edge = THREE.MathUtils.smoothstep(lateral, 0.40, 0.5);
+        const aggregate = grain * 0.72 + (field[i] - 0.5) * 0.28;
+        h = aggregate * 0.65;
+        light = 0.91 + aggregate * 0.26 - wear * 0.062 - edge * 0.016;
+        rough = 0.94 + aggregate * 0.12 - wear * 0.145;
         break;
+      }
       case 'shoulder':
         h += grit * 1.4;
         light = 0.87 + h * 0.24;
@@ -66,18 +98,23 @@ function generate(finish: Finish) {
         // Periodic displacement bends the lattice without introducing tile seams.
         const dx = x + size + 9 * Math.sin(tau * v) + 4 * Math.cos(tau * (u + 2 * v));
         const dy = y + size + 8 * Math.cos(tau * u) + 5 * Math.sin(tau * (2 * u - v));
-        h += noise(dx, dy, 4) * 0.55;
-        light = 0.89 + noise(dx, dy, 16) * 0.085 + h * 0.11 + noise(dx, dy, 8) * 0.065;
+        // Stretch fine noise along the blades, with periodic bends across clumps.
+        const blade = noise(dx * 4 + dy, dy, 4);
+        const patch = noise(dx, dy, 32) * 0.13 + noise(dx, dy, 8) * 0.08;
+        h = grain * 0.31 + blade * 0.67;
+        light = Math.min(0.96, 0.86 + patch + h * 0.17);
         break;
       }
-      case 'dirt':
-        h += grit + (grain > 0.45 ? 0.8 : 0) - Math.pow(wear, 10) * 0.5;
-        light = 0.88 + h * 0.2 + broad * 0.14;
+      case 'dirt': {
+        const rut = Math.cos(tau * 2 * u + 0.18 * Math.sin(tau * v)) ** 10;
+        h = grain * 0.68 + grit * 0.85 + (grain > 0.45 ? 0.55 : 0) - rut * 0.48;
+        light = 0.85 + h * 0.23 + broad * 0.15;
         break;
+      }
       case 'rock': {
         const strata = Math.cos(tau * (5 * v + 2 * u) + broad * 3);
-        h = broad + grit * 0.8 + grain * 0.24 - Math.max(0, strata) ** 5 * 0.24;
-        light = 0.88 + h * 0.38;
+        h = broad + grit * 0.8 + grain * 0.39 - Math.max(0, strata) ** 5 * 0.42;
+        light = 0.84 + h * 0.41;
         rough += h * 0.12;
         break;
       }
@@ -104,7 +141,8 @@ function generate(finish: Finish) {
         rough -= Math.abs(grit) * 0.45;
         break;
       case 'concrete':
-        light = 0.91 + broad * 0.12 + grain * 0.1 - (grain < -0.46 ? 0.17 : 0);
+        h += grit * 0.32 - (grain < -0.46 ? 0.48 : 0);
+        light = 0.89 + broad * 0.10 + h * 0.33;
         break;
       case 'pit':
       case 'lava':
@@ -112,7 +150,7 @@ function generate(finish: Finish) {
         light = finish === 'lava' ? 0.15 + 0.85 * Math.exp(-h * 6) : 0.34 + 0.66 * Math.exp(-h * 8);
         break;
       case 'hazard':
-        light = fract(6 * u + v) < 0.5 || y < 6 || y >= size - 6 ? 1 : 0.13;
+        light = fract(6 * u + v) < 0.5 || y < 12 || y >= size - 12 ? 1 : 0.13;
         h = light * 0.35;
         break;
       case 'spin': {
@@ -125,15 +163,14 @@ function generate(finish: Finish) {
       }
     }
     height[i] = h;
-    color.set([byte(light), byte(light), byte(light), 255], i * 4);
-    packed.set([255, byte(rough), byte(0.94 + grain * 0.1), 255], i * 4);
+    const j = i * 4;
+    color[j] = color[j + 1] = color[j + 2] = byte(light);
+    color[j + 3] = packed[j] = packed[j + 3] = 255;
+    packed[j + 1] = byte(rough);
+    packed[j + 2] = byte(0.94 + grain * 0.1);
   }
-  const n = new THREE.Vector3();
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    n.set(height[index(x - 1, y)] - height[index(x + 1, y)],
-      height[index(x, y - 1)] - height[index(x, y + 1)], 1).normalize();
-    normal.set([byte(n.x * 0.5 + 0.5), byte(n.y * 0.5 + 0.5), byte(n.z * 0.5 + 0.5), 255], index(x, y) * 4);
-  }
+
+  encodeNormals(height, normal);
   return { color, normal, packed };
 }
 

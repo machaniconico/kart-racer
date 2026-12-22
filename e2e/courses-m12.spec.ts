@@ -5,8 +5,9 @@ import { getTrack } from '../src/sim/tracks';
 
 declare const window: Window & { __kartDebug: KartDebug };
 
-// Full grid and main pass, seed 127, 1280x720, Three CPU counters with stub GL.
-const AQUEDUCT_RENDER = { drawCalls: 152, triangles: 132_958, main: { drawCalls: 141, triangles: 117_602 } };
+// Start grid, seed 127, 1280x720. Playwright Firefox with stub GL advertising EXT_color_buffer_float.
+// Full includes shadows and HDR post-processing. Main uses the scene pass counters.
+const AQUEDUCT_RENDER = { drawCalls: 166, triangles: 130_202, main: { drawCalls: 141, triangles: 115_264 } };
 
 // Match the existing course golden gate. CI pinning belongs to the publish flow;
 // missing platforms remain annotated until their images have been captured.

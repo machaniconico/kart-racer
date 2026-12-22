@@ -221,10 +221,10 @@ export class GameRenderer {
     this.sunOffset = new THREE.Vector3(...sun.offset);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.setScalar(1024);
-    Object.assign(this.sun.shadow.camera, { left: -38, right: 38, top: 38, bottom: -38, near: 1, far: 230 });
+    Object.assign(this.sun.shadow.camera, { left: -28, right: 28, top: 28, bottom: -28, near: 1, far: 230 });
     this.sun.shadow.camera.updateProjectionMatrix();
-    this.sun.shadow.bias = -0.0008;
-    this.sun.shadow.normalBias = 0.08;
+    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.normalBias = 0.035;
     this.scene.add(this.sun, this.sun.target, this.wind);
     this.lights = new DynamicLightPool(this.scene, theme);
     this.course = buildCourse(this.track, theme);
