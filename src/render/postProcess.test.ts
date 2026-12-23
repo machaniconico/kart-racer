@@ -49,6 +49,26 @@ it('keeps HDR buffers at CSS resolution and bloom at quarter dimensions on HiDPI
   }
 });
 
+it('scales HDR and bloom targets and restores the default dimensions', () => {
+  const pipeline = new PostProcessPipeline(renderer(true, 1.5), scene, camera, false);
+  const composer = pipeline['composer']!;
+  const bright = pipeline['bloom']!.renderTargetBright;
+  try {
+    pipeline.resize(801, 451, 0.85);
+    for (const target of [composer.readBuffer, composer.writeBuffer]) {
+      expect(target).toMatchObject({ width: 681, height: 383 });
+    }
+    expect(bright).toMatchObject({ width: 171, height: 96 });
+    pipeline.resize(801, 451);
+    for (const target of [composer.readBuffer, composer.writeBuffer]) {
+      expect(target).toMatchObject({ width: 801, height: 451 });
+    }
+    expect(bright).toMatchObject({ width: 201, height: 113 });
+  } finally {
+    pipeline.dispose();
+  }
+});
+
 it('runs real passes on frame one, preserves counting policy and owns only pipeline resources', () => {
   const gl = renderer();
   const pipeline = new PostProcessPipeline(gl, scene, camera, false);
@@ -71,4 +91,30 @@ it('runs real passes on frame one, preserves counting policy and owns only pipel
   pipeline.dispose();
   expect(release).toHaveBeenCalledOnce();
   expect(gl.dispose).not.toHaveBeenCalled();
+});
+
+it('bypasses bloom before warmup and can switch back to the composer', () => {
+  const gl = renderer();
+  const pipeline = new PostProcessPipeline(gl, scene, camera, false);
+  try {
+    pipeline.setBloomEnabled(false);
+    expect(pipeline.enabled).toBe(false);
+    pipeline.render(0, 1, 1, false);
+    expect(gl.render).toHaveBeenCalledExactlyOnceWith(scene, camera);
+    expect(gl.getRenderTarget()).toBeNull();
+
+    pipeline.setBloomEnabled(true);
+    expect(pipeline.enabled).toBe(true);
+    pipeline.render(0, 0, 0, false);
+    expect(gl.render).toHaveBeenCalledTimes(16);
+    expect(gl.getRenderTarget()).toBeNull();
+
+    pipeline.setBloomEnabled(false);
+    pipeline.render(0, 0, 0, false);
+    expect(gl.render).toHaveBeenCalledTimes(17);
+    expect(gl.render).toHaveBeenLastCalledWith(scene, camera);
+    expect(gl.compile).toHaveBeenCalledTimes(2);
+  } finally {
+    pipeline.dispose();
+  }
 });

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  loadGraphicsQuality, saveGraphicsQuality,
   loadSpeedClass, loadMirrored, saveSpeedClass, saveMirrored,
   loadAutoAccelerate, loadBest, loadCpuLevel, loadCupTrophies, loadKartClass, loadSensitivity, loadSteerAssist,
   saveAutoAccelerate, saveBest, saveCpuLevel, saveCupTrophy, saveKartClass, saveSensitivity, saveSteerAssist,
@@ -445,4 +446,26 @@ it('isolates solo records by variant, layout and lap count without migrating leg
     expect(loadBest('meadow', 2, 2, variant)).toBeNull();
   });
   expect(loadBest('meadow', 1, 3, { speedClass: '150cc', mirrored: false })).toBe(60);
+});
+
+describe('graphics quality preference', () => {
+  const key = 'pocket-circuit.quality.v1';
+
+  it('defaults to auto and round-trips all presets under its own key', () => {
+    expect(loadGraphicsQuality()).toBe('auto');
+    for (const value of ['low', 'high', 'auto'] as const) {
+      saveGraphicsQuality(value);
+      expect(store.get(key)).toBe(value);
+      expect(loadGraphicsQuality()).toBe(value);
+    }
+    expect([...store.keys()]).toEqual([key]);
+  });
+
+  it('falls back to auto for corrupt or unavailable storage', () => {
+    store.set(key, 'medium');
+    expect(loadGraphicsQuality()).toBe('auto');
+    vi.stubGlobal('localStorage', undefined);
+    expect(loadGraphicsQuality()).toBe('auto');
+    expect(() => saveGraphicsQuality('low')).not.toThrow();
+  });
 });

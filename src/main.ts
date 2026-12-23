@@ -17,6 +17,7 @@ import { HostSession, RendererRebuild } from './net/hostSession';
 import { generateRoomCode } from './net/roomCode';
 import type { Transport } from './net/transport';
 import type { ImpairingTransport, ImpairmentProfile } from './net/impairedLink';
+import { AdaptiveQualityGovernor } from './render/adaptiveQuality';
 import { GameRenderer } from './render/GameRenderer';
 import { itemScreenFlash } from './render/itemBurst';
 import { kartRotationZ } from './render/kartRoll';
@@ -37,10 +38,13 @@ import { GrandPrixUI } from './ui/GrandPrixUI';
 import { LobbyUI } from './ui/LobbyUI';
 import { DEFAULT_KART_CUSTOM } from './render/kartCustom';
 import { GarageUI } from './ui/GarageUI';
-import { loadKartCustom, saveKartCustom, loadSpeedClass, loadMirrored, saveSpeedClass, saveMirrored, loadAutoAccelerate, loadBest, loadCpuLevel, loadCupTrophies, loadKartClass, loadMuted, loadSensitivity, loadSteerAssist, saveAutoAccelerate, saveBest, saveCpuLevel, saveCupTrophy, saveKartClass, saveMuted, saveSensitivity, saveSteerAssist } from './storage';
+import { loadGraphicsQuality, saveGraphicsQuality, loadKartCustom, saveKartCustom, loadSpeedClass, loadMirrored, saveSpeedClass, saveMirrored, loadAutoAccelerate, loadBest, loadCpuLevel, loadCupTrophies, loadKartClass, loadMuted, loadSensitivity, loadSteerAssist, saveAutoAccelerate, saveBest, saveCpuLevel, saveCupTrophy, saveKartClass, saveMuted, saveSensitivity, saveSteerAssist } from './storage';
 
 const root = document.querySelector<HTMLDivElement>('#app')!;
 const ui = new GameUI(root, 0);
+const graphicsQuality = loadGraphicsQuality();
+const quality = new AdaptiveQualityGovernor(graphicsQuality);
+ui.setGraphicsQuality(graphicsQuality);
 const perf = new URLSearchParams(window.location.search).get('perf') === '1' ? createPerfReadout() : null;
 
 function createPerfReadout() {
@@ -197,6 +201,9 @@ let previous = captureRenderSnapshot(state);
 let rendererBuilds = 0;
 let screen: 'title' | 'garage' | 'lobby' | 'race' | 'results' | 'standings' | 'replay' = 'title';
 let paused = false;
+const MAX_SOLO_STEPS_PER_FRAME = 3;
+const EMPTY_RESPAWNED: ReadonlySet<number> = new Set<number>();
+const frameEvents: RaceEvent[] = [];
 let accumulator = 0;
 let lastTime = performance.now();
 let frameId = 0;
@@ -232,7 +239,7 @@ let ghost: GhostPlayer | null = null;
 let ghostPrevious: RenderSnapshot | null = null;
 // Fall respawns on every tick of the latest frame that stepped (state.events only holds the last
 // tick), kept through frames that run no tick. Valid only with the `previous` they were taken for.
-let respawned = new Set<number>();
+const respawned = new Set<number>();
 let respawnedFor: RenderSnapshot | null = null;
 let ghostRespawned = false;
 let ghostRecordTime: number | null = null;
@@ -260,7 +267,7 @@ function fail(message: string): void {
 }
 
 try {
-  renderer = new GameRenderer(ui.canvas, state, 0, { custom: kartCustom });
+  renderer = new GameRenderer(ui.canvas, state, 0, { custom: kartCustom, qualityTier: quality.tier });
 } catch (error) {
   console.error('The 3D renderer could not start.', error);
   fail('3D 表示を開始できませんでした。WebGL に対応したブラウザで、ハードウェアアクセラレーションを有効にして再読み込みしてください。');
@@ -406,6 +413,7 @@ function pause(value: boolean): void {
   if (mode !== 'solo') { confirmLeave(value); return; }
   if (screen !== 'race' || fatal || paused === value) return;
   paused = value;
+  quality.reset();
   accumulator = 0;
   lastTime = performance.now();
   controls.setEnabled(!value);
@@ -620,7 +628,10 @@ function recreateRenderer(id: number): void {
   const old = renderer;
   let next: GameRenderer | undefined;
   try {
-    next = new GameRenderer(ui.canvas, state, id, { webgl: old.renderer, custom: mode === 'solo' ? kartCustom : undefined });
+    quality.reset();
+    next = new GameRenderer(ui.canvas, state, id, {
+      webgl: old.renderer, custom: mode === 'solo' ? kartCustom : undefined, qualityTier: quality.tier,
+    });
     // Draw once now so any remaining shader compilation happens inside this one main-thread stall.
     next.update(state, captureRenderSnapshot(state), 1, 0, rendererScreen());
     // The current GameRenderer always owns the WebGLRenderer, so HMR/page-exit dispose() frees it.
@@ -958,17 +969,17 @@ let replayCut = false;
 function drawReplay(view: ReplayUI, elapsed: number): void {
   const { player } = view;
   const dt = view.paused ? 0 : elapsed * view.speed;
-  const events: RaceEvent[] = [];
+  frameEvents.length = 0;
   accumulator += dt;
   while (accumulator >= FIXED_DT && !player.finished) {
     replayPrevious = captureRenderSnapshot(player.state);
     player.step();
-    events.push(...player.state.events);
+    frameEvents.push(...player.state.events);
     accumulator -= FIXED_DT;
   }
   if (dt) view.updateTime();
   const alpha = player.finished ? 1 : accumulator / FIXED_DT;
-  renderer?.update(player.state, replayPrevious, alpha, dt, 'race', events, [], {
+  renderer?.update(player.state, replayPrevious, alpha, dt, 'race', frameEvents, undefined, {
     mode: view.mode, focusKartId: view.focusKartId, cut: replayCut,
   });
   replayCut = false;
@@ -983,6 +994,7 @@ bind('watch-replay', () => {
     player.seek(tick);
     replayPrevious = captureRenderSnapshot(player.state);
     replayCut = true;
+    quality.reset();
     accumulator = 0;
     lastTime = performance.now();
   };
@@ -1144,12 +1156,21 @@ for (const id of ['sens-title', 'sens-pause']) {
   });
 }
 
+ui.onGraphicsQualityChange(preset => {
+  saveGraphicsQuality(preset);
+  quality.setPreset(preset);
+  renderer?.setQualityTier(quality.tier);
+});
+
 window.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && garage) { event.preventDefault(); closeGarage(); }
   if (event.code === 'Escape' && screen === 'race') { event.preventDefault(); pause(!(paused || leaving)); }
 });
 // Online play must keep running; the host only clamps the accumulator on return.
-document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'solo') pause(true); });
+document.addEventListener('visibilitychange', () => {
+  quality.reset();
+  if (document.hidden && mode === 'solo') pause(true);
+});
 window.addEventListener('blur', () => { if (mode === 'solo') pause(true); });
 // iOS needs a gesture to start audio; a guest's race begins on a network message.
 root.addEventListener('pointerdown', () => { if (mode === 'guest' && screen === 'lobby') void audio.unlock(); });
@@ -1181,20 +1202,41 @@ function handleGamepadMenu(): void {
   }
 }
 
+let qualityScreen = '';
+let qualityCourse: TrackId;
+
+function sampleQuality(rawDeltaMs: number): void {
+  if (!renderer || document.hidden) return;
+  const previousTier = quality.tier;
+  const tier = quality.sample(rawDeltaMs);
+  if (tier !== previousTier) renderer.setQualityTier(tier);
+}
+
+function sampleLiveInput(race: RaceState, id: number): InputFrame {
+  return mode === 'solo' && autoRun && id === 0 ? getAIInput(race, id) : inputSources[id].sample(race, id);
+}
+
 function frame(now: number): void {
   if (disposed) return;
   handleGamepadMenu();
   perf?.sample(now);
-  if (frameGapLast !== null) frameGapMax = Math.max(frameGapMax, now - frameGapLast);
+  const rawDeltaMs = frameGapLast === null ? 0 : now - frameGapLast;
+  frameGapMax = Math.max(frameGapMax, rawDeltaMs);
   frameGapLast = now;
   const elapsed = Math.min(Math.max((now - lastTime) / 1000, 0), 0.1);
   lastTime = now;
+  if (qualityScreen !== screen || qualityCourse !== state.trackId) {
+    qualityScreen = screen;
+    qualityCourse = state.trackId;
+    quality.reset();
+  }
   if (screen === 'replay' && replay && !fatal) {
+    if (!replay.paused) sampleQuality(rawDeltaMs);
     drawReplay(replay, elapsed);
     frameId = requestAnimationFrame(frame);
     return;
   }
-  const frameEvents: RaceEvent[] = [];
+  frameEvents.length = 0;
   if (mode === 'guest') {
     const session = guest;
     if (!fatal && screen === 'race' && session) {
@@ -1211,7 +1253,8 @@ function frame(now: number): void {
         state = view.state;
         previous = view.previous;
         guestAlpha = view.alpha;
-        respawned = new Set(view.respawned);
+        respawned.clear();
+        for (const id of view.respawned) respawned.add(id);
         respawnedFor = previous;
         frameEvents.push(...state.events);
         audio.playEvents(state.events);
@@ -1227,17 +1270,20 @@ function frame(now: number): void {
     accumulator = waiting ? 0 : accumulator + elapsed;
     // No wall-clock variable step enters sim. Long background frames are paused/clamped.
     let stepped = false;
-    while (accumulator >= FIXED_DT && state.phase !== 'finished') {
-      if (!stepped) { respawned = new Set(); ghostRespawned = false; stepped = true; }
+    let stepsRemaining = mode === 'solo' ? MAX_SOLO_STEPS_PER_FRAME : Infinity;
+    while (accumulator >= FIXED_DT && state.phase !== 'finished' && stepsRemaining > 0) {
+      if (!stepped) { respawned.clear(); ghostRespawned = false; stepped = true; }
       previous = captureRenderSnapshot(state);
-      stepOnce((race, id) =>
-        mode === 'solo' && autoRun && id === 0 ? getAIInput(race, id) : inputSources[id].sample(race, id));
+      stepOnce(sampleLiveInput);
       frameEvents.push(...state.events);
       for (const event of state.events) if (event.type === 'fall') respawned.add(event.kartId);
       audio.playEvents(state.events);
       ui.noteEvents(state.events);
       accumulator -= FIXED_DT;
+      stepsRemaining--;
     }
+    // Discard whole overdue solo ticks and keep the sub-tick interpolation remainder.
+    if (stepsRemaining === 0 && accumulator >= FIXED_DT) accumulator %= FIXED_DT;
     if (stepped) respawnedFor = previous;
     audio.update(state);
     ui.update(state, knockout);
@@ -1255,13 +1301,14 @@ function frame(now: number): void {
     if (screen === 'lobby' && renderer && !fatal && renderer.getTrackId() !== state.trackId) recreateRenderer(localId);
   });
   if (!fatal && renderer && draw) {
+    if (screen === 'race' && !paused) sampleQuality(rawDeltaMs);
     const alpha = mode === 'guest' ? guestAlpha : accumulator / FIXED_DT;
     const drawAlpha = screen === 'race' && !paused ? alpha : 1;
     const showGhost = ghost && !ghost.diverged && screen === 'race';
     renderer.updateGhost(showGhost ? ghost!.state.karts[0]! : null, showGhost ? ghostPrevious?.karts[0] ?? null : null, drawAlpha, paused ? 0 : elapsed,
       ghostRespawned && respawnedFor === previous);
     renderer.update(state, previous, drawAlpha, paused ? 0 : elapsed, rendererScreen(),
-      respawnedFor === previous ? respawned : new Set(), frameEvents, undefined, knockout?.alive);
+      respawnedFor === previous ? respawned : EMPTY_RESPAWNED, frameEvents, undefined, knockout?.alive);
   }
   frameId = requestAnimationFrame(frame);
 }

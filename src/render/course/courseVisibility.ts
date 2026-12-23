@@ -25,8 +25,20 @@ function dynamic(mesh: THREE.InstancedMesh) {
 }
 
 function upload(mesh: THREE.InstancedMesh) {
-  mesh.instanceMatrix.needsUpdate = true;
-  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  const { instanceMatrix, instanceColor, count } = mesh;
+  if (count === 0) return;
+  if (typeof instanceMatrix.addUpdateRange === 'function') {
+    instanceMatrix.clearUpdateRanges?.();
+    instanceMatrix.addUpdateRange(0, count * 16);
+  }
+  instanceMatrix.needsUpdate = true;
+  if (instanceColor) {
+    if (typeof instanceColor.addUpdateRange === 'function') {
+      instanceColor.clearUpdateRanges?.();
+      instanceColor.addUpdateRange(0, count * 3);
+    }
+    instanceColor.needsUpdate = true;
+  }
 }
 
 /** Compact static course batches before Three submits either pass. Place casters
@@ -35,7 +47,7 @@ export function courseVisibility(group: THREE.Group, sun: THREE.DirectionalLight
   const view = new THREE.Frustum();
   const projection = new THREE.Matrix4();
   const matrix = new THREE.Matrix4();
-  const batches: Array<(camera: THREE.PerspectiveCamera, shadow: THREE.Frustum) => void> = [];
+  const batches: Array<(camera: THREE.PerspectiveCamera, shadow: THREE.Frustum | null) => void> = [];
   const distant: THREE.InstancedMesh[] = [];
   group.updateMatrixWorld(true);
   group.traverse(mesh => {
@@ -52,11 +64,14 @@ export function courseVisibility(group: THREE.Group, sun: THREE.DirectionalLight
     });
     const matrices = Float32Array.from(mesh.instanceMatrix.array);
     const colors = mesh.instanceColor && Float32Array.from(mesh.instanceColor.array);
+    // Cache the views once. TypedArray.subarray would create a view per visible instance.
+    const matrixSlices = bounds.map((_, i) => matrices.subarray(i * 16, i * 16 + 16));
+    const colorSlices = colors && bounds.map((_, i) => colors.subarray(i * 3, i * 3 + 3));
     dynamic(mesh);
     function append(target: THREE.InstancedMesh, i: number) {
       const slot = target.count++;
-      for (let j = 0; j < 16; j++) target.instanceMatrix.array[slot * 16 + j] = matrices[i * 16 + j];
-      if (colors) for (let j = 0; j < 3; j++) target.instanceColor!.array[slot * 3 + j] = colors[i * 3 + j];
+      target.instanceMatrix.array.set(matrixSlices[i], slot * 16);
+      if (colorSlices) target.instanceColor!.array.set(colorSlices[i], slot * 3);
     }
     let casters = 0, total = 0;
     if (mesh.castShadow) {
@@ -66,28 +81,30 @@ export function courseVisibility(group: THREE.Group, sun: THREE.DirectionalLight
     batches.push((camera, shadow) => {
       mesh.count = 0;
       if (far) far.count = 0;
-      if (mesh.castShadow) {
-        for (let i = 0; i < bounds.length; i++) if (shadow.intersectsSphere(bounds[i])) append(mesh, i);
+      const casterFrustum = mesh.castShadow ? shadow : null;
+      if (casterFrustum) {
+        for (let i = 0; i < bounds.length; i++) if (casterFrustum.intersectsSphere(bounds[i])) append(mesh, i);
         casters = mesh.count;
       }
       for (let i = 0; i < bounds.length; i++) {
         const sphere = bounds[i];
-        if (!view.intersectsSphere(sphere) || (mesh.castShadow && shadow.intersectsSphere(sphere))) continue;
+        if (!view.intersectsSphere(sphere) || casterFrustum?.intersectsSphere(sphere)) continue;
         append(far && sphere.center.distanceToSquared(camera.position) > 90 ** 2 ? far : mesh, i);
       }
       total = mesh.count;
-      upload(mesh);
+      if (total) upload(mesh);
       if (far) upload(far);
     });
   });
   for (const mesh of distant) group.add(mesh);
-  return (camera: THREE.PerspectiveCamera) => {
+  return (camera: THREE.PerspectiveCamera, shadows = true, updateShadow = shadows) => {
     view.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     // Beyond the opaque fog plane all course instances resolve to the same color.
     const farPlane = view.planes[4];
     farPlane.constant -= Math.max(0, camera.far - fogFar);
-    sun.shadow.updateMatrices(sun);
-    const shadow = sun.shadow.getFrustum();
+    // The previous shadow texture still uses its original matrix on skipped frames.
+    if (updateShadow) sun.shadow.updateMatrices(sun);
+    const shadow = shadows ? sun.shadow.getFrustum() : null;
     for (const update of batches) update(camera, shadow);
   };
 }

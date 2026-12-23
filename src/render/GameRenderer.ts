@@ -6,6 +6,7 @@ import { FIXED_DT, TRICK_ANIM_DURATION, getTrack, projectToTrack, rollAt, sample
 import type { KartClass, KartState, Pose, RaceEvent, RaceState, Track, TrackId } from '../sim';
 import { DEFAULT_KART_CUSTOM, type KartCustomization } from './kartCustom';
 import { buildKartModel, updateKartModelMotion, type KartModelParts } from './kartModel';
+import { QUALITY_SETTINGS, type QualitySettings, type QualityTier } from './adaptiveQuality';
 import { PostProcessPipeline } from './postProcess';
 import { DynamicLightPool } from './dynamicLights';
 import { DriftSparkSystem } from './driftSparks';
@@ -15,7 +16,7 @@ import { enableInstanceOpacity, ItemBurstSystem, type BurstKind } from './itemBu
 import { widthAt } from '../sim/corridor';
 import { surfaceAt } from '../sim/surfaces';
 import { createDustState, DUST_LIFETIME, dustScale, markFade, updateDust, SURFACE_DUST_CAPACITY, DRIFT_SMOKE_CAPACITY, TIRE_MARK_CAPACITY } from './dust';
-import type { DustState } from './dust';
+import type { DustEmitter, DustState } from './dust';
 import { LOOK_AHEAD_DISTANCE, lookAheadOffset, trackTurn } from './cameraLookAhead';
 import type { RenderSnapshot } from './snapshot';
 import { kartRotationZ } from './kartRoll';
@@ -61,8 +62,10 @@ const angleMix = (a: number, b: number, t: number) =>
   a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
 
 /** Karts respawned on this state's tick (callers that ran several ticks pass their own union to update()). */
-export function respawnedKarts(events: readonly RaceEvent[]): Set<number> {
-  return new Set(events.filter((event) => event.type === 'fall').map((event) => event.kartId));
+export function respawnedKarts(events: readonly RaceEvent[], result = new Set<number>()): Set<number> {
+  result.clear();
+  for (const event of events) if (event.type === 'fall') result.add(event.kartId);
+  return result;
 }
 
 function detachSharedItemMeshes(root: THREE.Object3D): void {
@@ -92,6 +95,17 @@ interface KartVisual extends KartModelParts, KartCustomization {
   effects: KartEffectVisuals;
   speed: number;
   brakeUntil: number;
+}
+
+const EMPTY_WARMUP = [] as const;
+const DUST_KINDS = ['surface', 'drift'] as const;
+
+function uploadPrefix(attribute: THREE.BufferAttribute, count: number): void {
+  if (typeof attribute.addUpdateRange === 'function') {
+    attribute.clearUpdateRanges?.();
+    attribute.addUpdateRange(0, count * attribute.itemSize);
+  }
+  attribute.needsUpdate = true;
 }
 
 /**
@@ -128,6 +142,9 @@ export class GameRenderer {
   private readonly trailSpark = { x: 0, z: 0, scale: 0 };
   private readonly wind = new SlipstreamVisuals();
   private readonly post: PostProcessPipeline;
+  private qualityTier?: QualityTier;
+  private shadowCadence: QualitySettings['shadowCadence'] = 1;
+  private shadowFrame = 0;
   private readonly lights: DynamicLightPool;
   private trauma = 0;
   private impact = 0;
@@ -136,8 +153,12 @@ export class GameRenderer {
   private readonly plasma = new KartPlasmaBatches(this.scene);
   private readonly itemBurst = new ItemBurstSystem(this.scene);
   private readonly boxAnims: BoxAnim[];
+  private readonly activeEntities = new Set<number>();
+  private readonly inferredRespawns = new Set<number>();
   private readonly entities = new Map<number, THREE.Mesh>();
   private dust: DustState;
+  private readonly dustEmitters: DustEmitter[] = [];
+  private readonly dustEmitterById: DustEmitter[] = [];
   private readonly dustMeshes: Record<'surface' | 'drift' | 'marks', THREE.InstancedMesh>;
   private dustWarmed = false;
   /** Time-attack ghost: a translucent copy of kart 0's body, outside the roster, minimap and shadows. */
@@ -158,22 +179,22 @@ export class GameRenderer {
 
   /** Pass `options.webgl` to reuse a live WebGLRenderer, so a rebuild hits its compiled-program cache. */
   constructor(private readonly canvas: HTMLCanvasElement, initial: RaceState, private readonly localKartId: number,
-    options?: { webgl?: THREE.WebGLRenderer; custom?: KartCustomization }) {
+    options?: { webgl?: THREE.WebGLRenderer; custom?: KartCustomization; qualityTier?: QualityTier }) {
     this.track = getTrack(initial.trackId);
     const theme = themes[this.track.def.themeId];
     const mobile = window.matchMedia('(pointer: coarse)').matches;
     this.owned = !options?.webgl;
     this.motionQuery?.addEventListener?.('change', this.onMotionChange);
     this.renderer = options?.webgl ?? new THREE.WebGLRenderer({ canvas, antialias: !mobile, powerPreference: 'high-performance' });
-    this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.enabled = true;
     this.scene.fog = new THREE.Fog(theme.fog.color, theme.fog.near, theme.fog.far);
     const { hemisphere, sun } = theme.lighting;
     this.scene.add(new THREE.HemisphereLight(hemisphere.sky, hemisphere.ground, hemisphere.intensity));
     this.sun = new THREE.DirectionalLight(sun.color, sun.intensity);
+    this.sun.castShadow = true;
     this.sun.position.set(...sun.position);
     this.sunOffset = new THREE.Vector3(...sun.offset);
-    this.sun.castShadow = true;
     this.sun.shadow.mapSize.setScalar(1024);
     Object.assign(this.sun.shadow.camera, { left: -28, right: 28, top: 28, bottom: -28, near: 1, far: 230 });
     this.sun.shadow.camera.updateProjectionMatrix();
@@ -184,7 +205,10 @@ export class GameRenderer {
     this.course = buildCourse(this.track, theme);
     this.scene.add(this.course.group);
     const cull = courseVisibility(this.course.group, this.sun, theme.fog.far);
-    this.scene.onBeforeRender = () => cull(this.camera);
+    this.scene.onBeforeRender = () => {
+      const { enabled, autoUpdate, needsUpdate } = this.renderer.shadowMap;
+      cull(this.camera, enabled, enabled && (autoUpdate || needsUpdate));
+    };
     this.setRoster(initial.karts, options?.custom);
     const cubeGeometry = new THREE.BoxGeometry(1.2, 1.2, 1.2);
     // Sized for the course, not this race: a time-attack race (no boxes) may build the renderer a later race reuses.
@@ -249,7 +273,7 @@ export class GameRenderer {
     this.atmosphere = theme.atmosphere ? new AtmosphereSystem(theme.atmosphere) : null;
     if (this.atmosphere) this.scene.add(this.atmosphere.points);
     this.post = new PostProcessPipeline(this.renderer, this.scene, this.camera, mobile);
-    this.resize();
+    this.setQualityTier(options?.qualityTier ?? 0);
     try {
       this.environment = courseLighting(this.renderer, this.scene, theme);
       configureOutput(this.renderer, theme);
@@ -270,16 +294,30 @@ export class GameRenderer {
     this.kartVisuals.forEach((visual, id) => { visual.root.visible = id < karts.length; });
   }
 
+  setQualityTier(tier: QualityTier): void {
+    if (this.qualityTier === tier) return;
+    const settings = QUALITY_SETTINGS[tier];
+    this.qualityTier = tier;
+    this.post.setBloomEnabled(settings.bloom);
+    this.shadowCadence = settings.shadowCadence;
+    this.shadowFrame = 0;
+    this.renderer.shadowMap.autoUpdate = this.shadowCadence === 1;
+    this.renderer.shadowMap.needsUpdate = false;
+    this.resize();
+  }
+
   resize(): void {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     const mobile = window.matchMedia('(pointer: coarse)').matches;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.25 : 1.5));
+    const settings = QUALITY_SETTINGS[this.qualityTier ?? 0];
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, mobile ? settings.dprCapMobile : settings.dprCapDesktop);
+    this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
     this.speedLines.resize(w, h);
-    this.post.resize(w, h);
+    this.post.resize(w, h, settings.composerScale);
   }
 
   private buildKart(id: number, color: number, kartClass: KartClass, number: number, rimColor: number): KartVisual {
@@ -409,7 +447,8 @@ export class GameRenderer {
     const player = state.karts.find(kart => kart.id === focusId);
     const explicitCuts = respawnedOrEvents && 'has' in respawnedOrEvents;
     const events = explicitCuts ? frameEvents : respawnedOrEvents ?? frameEvents;
-    const respawned = explicitCuts ? respawnedOrEvents : respawnedKarts(events.length ? events : state.events);
+    const respawned = explicitCuts ? respawnedOrEvents
+      : respawnedKarts(events.length ? events : state.events, this.inferredRespawns);
     if (state.trackId !== this.track.def.id) {
       throw new RangeError(`Renderer course ${this.track.def.id} does not match race course ${state.trackId}; recreate GameRenderer`);
     }
@@ -513,8 +552,12 @@ export class GameRenderer {
     this.boxCubes.instanceMatrix.needsUpdate = true;
     this.boxCores.instanceMatrix.needsUpdate = true;
     this.boxRings.instanceMatrix.needsUpdate = true;
-    const active = new Set<number>();
-    for (const item of [...state.projectiles, ...state.traps]) {
+    const active = this.activeEntities;
+    active.clear();
+    const projectileCount = state.projectiles.length;
+    const entityCount = projectileCount + state.traps.length;
+    for (let i = 0; i < entityCount; i++) {
+      const item = i < projectileCount ? state.projectiles[i] : state.traps[i - projectileCount];
       active.add(item.id);
       let mesh = this.entities.get(item.id);
       if (!mesh) {
@@ -664,7 +707,7 @@ export class GameRenderer {
     this.sun.target.position.copy(sunAnchor);
     this.atmosphere?.update(sunAnchor, this.elapsed, windAt(this.track, state.time), this.reducedMotion);
     // Warm the driving looks before the first drift or boost.
-    const drivingWarmup = this.dustWarmed ? [] : this.kartVisuals.slice(0, 1)
+    const drivingWarmup = this.dustWarmed ? EMPTY_WARMUP : this.kartVisuals.slice(0, 1)
       .flatMap(visual => [visual.sparks, visual.effects.flame])
       .map(mesh => ({ mesh, visible: mesh.visible, culled: mesh.frustumCulled, scale: mesh.scale.clone() }));
     for (const { mesh } of drivingWarmup) {
@@ -674,7 +717,7 @@ export class GameRenderer {
     }
     // The first course frame submits all three pools, even with no particles yet. Zero scale
     // prevents visible pixels; count=1 and disabled culling ensure an actual shader compilation.
-    const warmingPools = this.dustWarmed ? [] : [...Object.values(this.dustMeshes), this.boltTrail].filter(mesh => mesh.count === 0);
+    const warmingPools = this.dustWarmed ? EMPTY_WARMUP : [...Object.values(this.dustMeshes), this.boltTrail].filter(mesh => mesh.count === 0);
     if (warmingPools.length) {
       this.transform.scale.setScalar(0);
       this.transform.updateMatrix();
@@ -686,9 +729,13 @@ export class GameRenderer {
     }
     // Every vertex-colored PBR item look is drawn once per WebGLRenderer,
     // invisibly, so its first in-race appearance never compiles a program.
-    const itemWarmup = itemLooksWarmed.has(this.renderer) ? [] : createWarmupMeshes();
+    const itemWarmup = itemLooksWarmed.has(this.renderer) ? EMPTY_WARMUP : createWarmupMeshes();
     itemLooksWarmed.add(this.renderer);
     if (itemWarmup.length) this.scene.add(...itemWarmup);
+    if (this.shadowCadence > 1) {
+      this.renderer.shadowMap.needsUpdate = !!modeChanged || this.shadowFrame === 0;
+      this.shadowFrame = (this.shadowFrame + 1) % this.shadowCadence;
+    }
     this.post.render(dt, boost || auto ? 1 : 0, this.impact, this.reducedMotion);
     this.impact = Math.max(0, this.impact - dt * 5);
     itemWarmup.forEach(mesh => mesh.removeFromParent());
@@ -781,21 +828,38 @@ export class GameRenderer {
 
   private updateDust(state: RaceState, respawned: ReadonlySet<number>, aliveIds?: ReadonlySet<number>): void {
     const transform = this.dustTransform;
-    const emitters = state.phase === 'racing' ? state.karts.filter(kart => !respawned.has(kart.id) && (!aliveIds || aliveIds.has(kart.id))).map(kart => {
-      const here = sampleTrack(this.track, kart.trackDistance);
-      const ahead = sampleTrack(this.track, kart.trackDistance + 1);
-      return { ...kart,
-        grass: Math.abs(kart.lateralOffset) > widthAt(this.track, kart.trackDistance).roadHalfWidth,
-        dirt: surfaceAt(this.track, kart.trackDistance, kart.lateralOffset) === 'dirt',
-        pitch: -Math.atan((ahead.y - here.y) * Math.cos(kart.heading - Math.atan2(here.tx, here.tz))),
-        roll: kartRotationZ(this.track, kart.trackDistance),
-      };
-    }) : [];
-    this.dust = updateDust(this.dust, state.tick, emitters, this.localKartId);
-    for (const kind of ['surface', 'drift'] as const) {
+    if (state.tick !== this.dust.tick) {
+      const emitters = this.dustEmitters;
+      emitters.length = 0;
+      if (state.phase === 'racing') {
+        for (const kart of state.karts) {
+          if (respawned.has(kart.id) || (aliveIds && !aliveIds.has(kart.id))) continue;
+          const here = sampleTrack(this.track, kart.trackDistance);
+          const ahead = sampleTrack(this.track, kart.trackDistance + 1);
+          const emitter = this.dustEmitterById[kart.id] ??= {
+            id: kart.id, x: 0, y: 0, z: 0, heading: 0, speed: 0, airTime: 0, driftTime: 0,
+            grass: false, dirt: false, pitch: 0, roll: 0,
+          };
+          emitter.x = kart.x;
+          emitter.y = kart.y;
+          emitter.z = kart.z;
+          emitter.heading = kart.heading;
+          emitter.speed = kart.speed;
+          emitter.airTime = kart.airTime;
+          emitter.driftTime = kart.driftTime;
+          emitter.grass = Math.abs(kart.lateralOffset) > widthAt(this.track, kart.trackDistance).roadHalfWidth;
+          emitter.dirt = surfaceAt(this.track, kart.trackDistance, kart.lateralOffset) === 'dirt';
+          emitter.pitch = -Math.atan((ahead.y - here.y) * Math.cos(kart.heading - Math.atan2(here.tx, here.tz)));
+          emitter.roll = kartRotationZ(this.track, kart.trackDistance);
+          emitters.push(emitter);
+        }
+      }
+      this.dust = updateDust(this.dust, state.tick, emitters, this.localKartId);
+    }
+    for (const kind of DUST_KINDS) {
       const mesh = this.dustMeshes[kind];
       let count = 0;
-      const alpha = mesh.geometry.getAttribute('instanceOpacity');
+      const alpha = mesh.geometry.getAttribute('instanceOpacity') as THREE.BufferAttribute;
       for (const particle of this.dust[kind].slots) {
         if (!particle) continue;
         const age = (state.tick - particle.born) * FIXED_DT;
@@ -808,12 +872,14 @@ export class GameRenderer {
         mesh.setMatrixAt(count++, transform.matrix);
       }
       mesh.count = count;
-      mesh.instanceColor!.needsUpdate = true;
-      alpha.needsUpdate = true;
-      mesh.instanceMatrix.needsUpdate = true;
+      if (count) {
+        uploadPrefix(mesh.instanceColor!, count);
+        uploadPrefix(alpha, count);
+        uploadPrefix(mesh.instanceMatrix, count);
+      }
     }
     const mesh = this.dustMeshes.marks;
-    const alpha = mesh.geometry.getAttribute('instanceOpacity');
+    const alpha = mesh.geometry.getAttribute('instanceOpacity') as THREE.BufferAttribute;
     let count = 0;
     const { slots, next } = this.dust.marks;
     for (let i = 0; i < slots.length; i++) {
@@ -829,8 +895,10 @@ export class GameRenderer {
       mesh.setMatrixAt(count++, transform.matrix);
     }
     mesh.count = count;
-    alpha.needsUpdate = true;
-    mesh.instanceMatrix.needsUpdate = true;
+    if (count) {
+      uploadPrefix(alpha, count);
+      uploadPrefix(mesh.instanceMatrix, count);
+    }
   }
 
   get courseGroup(): THREE.Group {

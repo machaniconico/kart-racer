@@ -28,7 +28,9 @@ export class PostProcessPipeline {
   private readonly main?: ScenePass;
   private readonly bloom?: UnrealBloomPass;
   private readonly output?: ShaderPass;
+  private bloomEnabled = true;
   private warmed = false;
+  private directWarmed = false;
 
   constructor(private readonly renderer: THREE.WebGLRenderer, private readonly scene: THREE.Scene,
     private readonly camera: THREE.Camera, mobile: boolean) {
@@ -73,20 +75,30 @@ export class PostProcessPipeline {
     composer.addPass(this.output);
   }
 
-  get enabled() { return !!this.composer; }
+  get enabled() { return this.bloomEnabled && !!this.composer; }
 
-  resize(width: number, height: number) {
+  setBloomEnabled(enabled: boolean): void {
+    this.bloomEnabled = enabled;
+  }
+
+  resize(width: number, height: number, scale = 1) {
     if (!this.composer) return;
-    const w = Math.max(1, width), h = Math.max(1, height);
+    const w = Math.max(1, scale === 1 ? width : Math.round(width * scale));
+    const h = Math.max(1, scale === 1 ? height : Math.round(height * scale));
     this.composer.setPixelRatio(1);
     this.composer.setSize(w, h);
     this.bloom?.setSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
   }
 
   render(dt: number, boost: number, impact: number, reduced: boolean) {
-    const { renderer, scene, camera, composer, main, output } = this;
+    const { renderer, scene, camera } = this;
+    const composer = this.enabled ? this.composer : undefined;
+    if (composer ? this.warmed : this.directWarmed) {
+      this.draw(composer, dt, boost, impact, reduced);
+      return;
+    }
     const restore: (() => void)[] = [];
-    if (!this.warmed) {
+    try {
       // Include hidden, empty and off-camera batches with the same output
       // color space and tone mapping as the actual race render.
       const previous = renderer.getRenderTarget?.();
@@ -110,19 +122,26 @@ export class PostProcessPipeline {
         };
         restore.push(() => Object.assign(object, { frustumCulled, onBeforeShadow }));
       });
-      this.warmed = true;
-    }
-    try {
-      if (!composer || !main || !output) return renderer.render(scene, camera);
-      output.uniforms.boost.value = reduced ? 0 : boost;
-      output.uniforms.impact.value = reduced ? 0 : impact;
-      composer.render(dt);
-      if (renderer.info.autoReset) {
-        renderer.info.render.calls = main.calls;
-        renderer.info.render.triangles = main.triangles;
-      }
+      this.draw(composer, dt, boost, impact, reduced);
+      if (composer) this.warmed = true;
+      else this.directWarmed = true;
     } finally {
       for (const reset of restore) reset();
+    }
+  }
+
+  private draw(composer: EffectComposer | undefined, dt: number, boost: number, impact: number, reduced: boolean): void {
+    const { renderer, scene, camera, main, output } = this;
+    if (!composer || !main || !output) {
+      renderer.render(scene, camera);
+      return;
+    }
+    output.uniforms.boost.value = reduced ? 0 : boost;
+    output.uniforms.impact.value = reduced ? 0 : impact;
+    composer.render(dt);
+    if (renderer.info.autoReset) {
+      renderer.info.render.calls = main.calls;
+      renderer.info.render.triangles = main.triangles;
     }
   }
 

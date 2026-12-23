@@ -1,3 +1,4 @@
+import { isGraphicsQualityPreset, type GraphicsQualityPreset } from '../render/adaptiveQuality';
 import type { RaceVariant } from '../sim/speedClass';
 import { isDangerZone, knockoutStandings, KNOCKOUT_LAPS, type KnockoutState } from '../sim/knockout';
 import { DEFAULT_LAPS, LAP_CHOICES, getRank } from '../sim/laps';
@@ -22,6 +23,10 @@ import { startConfetti } from './confetti';
 import './finish.css';
 import { detectRearThreat, rearThreatLabel, REAR_WARN_FLASH } from './rearThreat';
 import { bannerForEvents, formatTaDelta, taDeltaTone } from './taDelta';
+
+function setHidden(element: HTMLElement, hidden: boolean): void {
+  if (element.hidden !== hidden) element.hidden = hidden;
+}
 
 type Screen = 'garage' | 'title' | 'lobby' | 'race' | 'results' | 'standings' | 'replay';
 export type PlayMode = 'race' | 'gp' | 'timeattack' | 'knockout';
@@ -241,7 +246,12 @@ export class GameUI {
         </div>
       </section>
 
-      <section id="pause-dialog" class="modal-overlay" hidden><div class="pause-content" role="dialog" aria-modal="true" aria-labelledby="pause-heading"><span id="pause-eyebrow" class="eyebrow">TAKE A BREATHER</span><h2 id="pause-heading">ひとやすみ。</h2><p id="pause-message">レースはここで待っています。</p><label class="sens-setting touch-only"><span class="sens-name">ステア感度</span><input id="sens-pause" class="sens-slider" type="range" min="1" max="5" step="1" value="3" aria-label="ステア感度（左: ゆるやか、右: 敏感）"><output class="sens-value">3</output></label><label class="assist-setting"><span>ハンドルアシスト</span><input id="assist-pause" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label><label class="assist-setting"><span>自動アクセル</span><input id="auto-accel-pause" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label><button id="resume-race" class="primary-button" type="button"><span id="resume-label">レースをつづける</span>${arrow}</button><button id="quit-race" class="secondary-button" type="button">タイトルへ戻る</button><span class="pause-shortcut"><kbd>ESC</kbd> / <kbd>START</kbd> で<span id="pause-shortcut-label">再開</span></span></div></section>
+      <section id="pause-dialog" class="modal-overlay" hidden><div class="pause-content" role="dialog" aria-modal="true" aria-labelledby="pause-heading"><span id="pause-eyebrow" class="eyebrow">TAKE A BREATHER</span><h2 id="pause-heading">ひとやすみ。</h2><p id="pause-message">レースはここで待っています。</p><label class="sens-setting touch-only"><span class="sens-name">ステア感度</span><input id="sens-pause" class="sens-slider" type="range" min="1" max="5" step="1" value="3" aria-label="ステア感度（左: ゆるやか、右: 敏感）"><output class="sens-value">3</output></label><label class="assist-setting"><span>ハンドルアシスト</span><input id="assist-pause" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label><label class="assist-setting"><span>自動アクセル</span><input id="auto-accel-pause" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
+        <div class="quality-setting">
+          <label for="quality-pause">画質</label>
+          <select id="quality-pause"><option value="auto">自動</option><option value="high">高画質</option><option value="low">軽量</option></select>
+        </div>
+        <button id="resume-race" class="primary-button" type="button"><span id="resume-label">レースをつづける</span>${arrow}</button><button id="quit-race" class="secondary-button" type="button">タイトルへ戻る</button><span class="pause-shortcut"><kbd>ESC</kbd> / <kbd>START</kbd> で<span id="pause-shortcut-label">再開</span></span></div></section>
       <section id="net-dialog" class="modal-overlay error-overlay" hidden><div class="pause-content" role="alertdialog" aria-modal="true" aria-labelledby="net-heading"><span class="eyebrow">CONNECTION LOST</span><h2 id="net-heading">接続が切れました</h2><p id="net-message"></p><button id="net-dialog-ok" class="primary-button" type="button">タイトルへ戻る</button></div></section>
       <p id="host-notice" class="host-notice" role="note" hidden>ホスト中 · この画面を閉じたり切り替えたりしないでください</p>
       <section id="error-dialog" class="modal-overlay error-overlay" hidden><div class="pause-content" role="alertdialog" aria-modal="true" aria-labelledby="error-heading"><span class="eyebrow">A SMALL PIT STOP</span><h2 id="error-heading">スタートできませんでした</h2><p id="error-message"></p><button id="reload-page" class="primary-button" type="button">ページを再読み込み</button></div></section>
@@ -417,16 +427,17 @@ export class GameUI {
   /** Time attack: live gap to the ghost (negative = ahead); null hides it. */
   setTaDelta(deltaSec: number | null): void {
     const el = this.get('ta-delta');
-    el.hidden = deltaSec === null;
+    setHidden(el, deltaSec === null);
     if (deltaSec === null) return;
     this.text('ta-delta', formatTaDelta(deltaSec));
-    el.dataset.tone = taDeltaTone(deltaSec);
+    const tone = taDeltaTone(deltaSec);
+    if (el.dataset.tone !== tone) el.dataset.tone = tone;
   }
 
   private updateRearThreat(state: RaceState): void {
     const badge = this.get('rear-threat');
     const threat = detectRearThreat(state, this.localKartId, this.mirrored);
-    badge.hidden = threat === null;
+    setHidden(badge, threat === null);
     if (!threat) { this.lastThreatKey = ''; return; }
     const urgent = threat.urgency > REAR_WARN_FLASH;
     const key = `${threat.kind}:${urgent}:${threat.direction}`;
@@ -638,6 +649,8 @@ export class GameUI {
     this.knockoutTimer = window.setTimeout(() => this.text('knockout-banner', ''), 3000);
   }
 
+  private driftFill?: number;
+
   update(state: RaceState, ko?: KnockoutState | null): void {
     const player = state.karts.find((kart) => kart.id === this.localKartId);
     if (!this.inkMounted) {
@@ -668,38 +681,41 @@ export class GameUI {
 
     const countdown = this.get('countdown-display');
     const counting = state.phase === 'countdown';
-    countdown.hidden = !counting && !(state.phase === 'racing' && state.time < 0.8);
+    setHidden(countdown, !counting && !(state.phase === 'racing' && state.time < 0.8));
     const countText = counting ? String(Math.min(3, Math.max(1, Math.ceil(state.countdown)))) : 'GO!';
     this.text('countdown-display', countText);
     countdown.classList.toggle('is-go', !counting);
     this.stepCountdown(countdown, counting ? countText : 'go');
     const remaining = ko ? null : getFinishTimeRemaining(state);
-    this.get('finish-countdown').hidden = remaining === null || state.phase !== 'racing';
+    setHidden(this.get('finish-countdown'), remaining === null || state.phase !== 'racing');
     this.text('finish-countdown', remaining === null ? '' : `レース終了まで ${Math.ceil(remaining)}秒`);
-    this.get('wrong-way').hidden = !player.wrongWay && player.lapValid;
+    setHidden(this.get('wrong-way'), !player.wrongWay && player.lapValid);
     this.text('wrong-way', player.wrongWay ? '↶ 逆走しています' : 'コースアウト · この周回は無効です');
     const wind = state.phase === 'racing' ? windAt(getTrack(state.trackId), state.time) : 0;
     const windNotice = this.get('wind-notice');
-    if (Math.abs(wind) >= 0.45) {
-      windNotice.hidden = false;
-      this.text('wind-notice', wind > 0 ? 'CROSSWIND ⇢' : '⇠ CROSSWIND');
-    } else {
-      windNotice.hidden = true;
-    }
+    setHidden(windNotice, Math.abs(wind) < 0.45);
+    if (!windNotice.hidden) this.text('wind-notice', wind > 0 ? 'CROSSWIND ⇢' : '⇠ CROSSWIND');
     const status = this.get('race-status');
     // Countdown boostTime is the start-dash hold accumulator, not a boost.
     const boosting = state.phase === 'racing' && player.boostTime > 0;
-    status.hidden = player.spinTime <= 0 && !boosting;
+    setHidden(status, player.spinTime <= 0 && !boosting);
     // A start dash lasts at most 1.0 s from GO (race time 0), so any boost after that is an item/drift DASH.
     if (state.phase === 'racing' && state.time > 1) this.rocketStart = false;
     else if (state.phase === 'countdown' && state.tick < 120) this.rocketStart = false;
     this.text('race-status', player.spinTime > 0 ? 'SPIN!' : this.rocketStart ? 'ROCKET START!' : 'DASH!');
-    status.dataset.type = player.spinTime > 0 ? 'spin' : 'boost';
+    const statusType = player.spinTime > 0 ? 'spin' : 'boost';
+    if (status.dataset.type !== statusType) status.dataset.type = statusType;
 
     const stage = player.driftTime >= 1.5 ? 2 : player.driftTime >= 0.65 ? 1 : 0;
-    this.get('drift-meter').dataset.stage = String(stage);
-    this.get('drift-meter').classList.toggle('is-drifting', player.driftTime > 0);
-    this.get('drift-fill').style.transform = `scaleX(${Math.min(1, player.driftTime / 1.5)})`;
+    const meter = this.get('drift-meter');
+    const driftStage = String(stage);
+    if (meter.dataset.stage !== driftStage) meter.dataset.stage = driftStage;
+    meter.classList.toggle('is-drifting', player.driftTime > 0);
+    const driftFill = Math.min(1, player.driftTime / 1.5);
+    if (this.driftFill !== driftFill) {
+      this.get('drift-fill').style.transform = `scaleX(${driftFill})`;
+      this.driftFill = driftFill;
+    }
     this.text('drift-label', stage === 2 ? 'TURBO Ⅱ READY' : stage === 1 ? 'TURBO Ⅰ READY' : 'MINI TURBO');
 
     this.updateItem(player);
@@ -915,6 +931,17 @@ export class GameUI {
   setAutoRun(enabled: boolean): void {
     this.get<HTMLInputElement>('autorun-title').checked = enabled;
     this.get('autorun-badge').hidden = !enabled;
+  }
+
+  setGraphicsQuality(preset: GraphicsQualityPreset): void {
+    this.get<HTMLSelectElement>('quality-pause').value = preset;
+  }
+
+  onGraphicsQualityChange(listener: (preset: GraphicsQualityPreset) => void): void {
+    const select = this.get<HTMLSelectElement>('quality-pause');
+    select.addEventListener('change', () => {
+      if (isGraphicsQualityPreset(select.value)) listener(select.value);
+    });
   }
 
   setSensitivity(level: number): void {

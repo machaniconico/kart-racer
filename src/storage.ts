@@ -1,5 +1,22 @@
+import { isGraphicsQualityPreset, type GraphicsQualityPreset } from './render/adaptiveQuality';
 import { sanitizeKartCustom, type KartCustomization } from './render/kartCustom';
 import { isSpeedClass, variantSuffix, type RaceVariant, type SpeedClass } from './sim/speedClass';
+
+const QUALITY_KEY = 'pocket-circuit.quality.v1';
+
+export function loadGraphicsQuality(): GraphicsQualityPreset {
+  try {
+    const value = localStorage.getItem(QUALITY_KEY);
+    if (isGraphicsQualityPreset(value)) return value;
+  } catch { /* Storage unavailable. */ }
+  return 'auto';
+}
+
+export function saveGraphicsQuality(value: GraphicsQualityPreset): void {
+  try {
+    if (isGraphicsQualityPreset(value)) localStorage.setItem(QUALITY_KEY, value);
+  } catch { /* Storage unavailable. */ }
+}
 
 const SPEED_KEY = 'pocket-circuit.speed-class.v1';
 const MIRROR_KEY = 'pocket-circuit.mirrored.v1';

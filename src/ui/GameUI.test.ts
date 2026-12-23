@@ -882,3 +882,41 @@ it('clears both race badges and the reflection without changing the solo selecti
   expect(refs['race-variant'].inputs.map(input => input.checked)).toEqual([false, true]);
   expect(refs.mirrored).toMatchObject({ checked: true });
 });
+
+describe('pause quality selector', () => {
+  it('sets the saved option and reports valid native change events', () => {
+    const select = Object.assign(new EventTarget(), { value: '' });
+    const ui = Object.assign(Object.create(GameUI.prototype), { refs: { 'quality-pause': select } }) as GameUI;
+    const changed = vi.fn();
+    ui.onGraphicsQualityChange(changed);
+    ui.setGraphicsQuality('low');
+    expect(select.value).toBe('low');
+    expect(changed).not.toHaveBeenCalled();
+    select.value = 'high';
+    select.dispatchEvent(new Event('change'));
+    select.value = 'auto';
+    select.dispatchEvent(new Event('change'));
+    select.value = '';
+    select.dispatchEvent(new Event('change'));
+    expect(changed.mock.calls).toEqual([['high'], ['auto']]);
+  });
+
+  it('renders the labeled native selector inside the pause dialog before its action buttons', () => {
+    vi.stubGlobal('Path2D', FakePath2D);
+    vi.stubGlobal('requestAnimationFrame', vi.fn());
+    vi.stubGlobal('window', { dispatchEvent: vi.fn() });
+    const root = {
+      innerHTML: '',
+      dataset: {},
+      classList: { toggle: vi.fn() },
+      addEventListener: vi.fn(),
+      querySelector: () => ({ style: {}, addEventListener: vi.fn(), getContext: vi.fn(), setAttribute: vi.fn() }),
+    };
+    new GameUI(root as unknown as HTMLElement, 0);
+    const dialog = root.innerHTML.match(/<section id="pause-dialog"[^]*?<\/section>/)?.[0];
+    expect(dialog).toMatch(/<label for="quality-pause">画質<\/label>\s+<select id="quality-pause">/);
+    expect(dialog).toMatch(/<option value="auto">自動<\/option><option value="high">高画質<\/option><option value="low">軽量<\/option>/);
+    expect(dialog!.indexOf('id="quality-pause"')).toBeLessThan(dialog!.indexOf('id="resume-race"'));
+    expect(root.innerHTML.match(/id="quality-pause"/g)).toHaveLength(1);
+  });
+});

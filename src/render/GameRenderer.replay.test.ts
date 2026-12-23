@@ -6,8 +6,8 @@ import { captureRenderSnapshot } from './snapshot';
 
 afterEach(() => vi.unstubAllGlobals());
 
-function setupReplayRenderer() {
-  vi.stubGlobal('window', { matchMedia: () => ({ matches: false }), devicePixelRatio: 1 });
+function setupReplayRenderer(mobile = false) {
+  vi.stubGlobal('window', { matchMedia: (query: string) => ({ matches: mobile && query === '(pointer: coarse)' }), devicePixelRatio: 2 });
   vi.stubGlobal('document', {
     createElement: () => ({ getContext: () => ({ fillRect() {}, fillText() {}, strokeRect() {} }) }),
   });
@@ -18,11 +18,11 @@ function setupReplayRenderer() {
   } as HTMLCanvasElement;
   const webgl = {
     domElement: canvas, shadowMap: {}, info: { render: { calls: 0 }, programs: [] },
-    setClearColor() {}, setPixelRatio() {}, setSize() {}, render() { order.push('render'); },
+    setClearColor() {}, setPixelRatio: vi.fn(), setSize() {}, render() { order.push('render'); },
   } as unknown as WebGLRenderer;
   const state = createRace(127);
   const renderer = new GameRenderer(canvas, state, 0, { webgl });
-  return { canvas, order, state, renderer };
+  return { canvas, order, state, renderer, webgl };
 }
 
 it('cuts to the focused kart while paused and reads PNG immediately after rendering', () => {
@@ -122,6 +122,110 @@ it('keeps custom livery across garage, race and replay and restores the stock ro
     renderer.setRoster(state.karts);
     expect(renderer['kartVisuals'][0]).toMatchObject({ number: 1, rimColor: 0xfdb75a });
     expect(local.root.parent).toBeNull();
+  } finally {
+    renderer.dispose();
+  }
+});
+
+it('switches quality settings idempotently and refreshes staggered shadows on view changes and cuts', () => {
+  const { state, renderer, webgl } = setupReplayRenderer();
+  const previous = captureRenderSnapshot(state);
+  const shadow = webgl.shadowMap;
+  const draw = (mode: 'title' | 'race' = 'race', cut?: boolean) =>
+    renderer.update(state, previous, 1, 0, mode, undefined, undefined,
+      cut === undefined ? undefined : { mode: 'chase', focusKartId: 0, cut });
+  try {
+    expect(webgl.setPixelRatio).toHaveBeenLastCalledWith(1.5);
+    expect(shadow).toMatchObject({ enabled: true, autoUpdate: true });
+    const bloom = vi.spyOn(renderer['post'], 'setBloomEnabled');
+    const resizePost = vi.spyOn(renderer['post'], 'resize');
+    renderer.setQualityTier(1);
+    renderer.setQualityTier(1);
+    expect(bloom).toHaveBeenCalledExactlyOnceWith(true);
+    expect(webgl.setPixelRatio).toHaveBeenCalledTimes(2);
+    expect(webgl.setPixelRatio).toHaveBeenLastCalledWith(1);
+    expect(resizePost).toHaveBeenCalledExactlyOnceWith(640, 360, 0.85);
+    expect(shadow).toMatchObject({ enabled: true, autoUpdate: false });
+
+    draw();
+    expect(shadow.needsUpdate).toBe(true);
+    draw();
+    expect(shadow.needsUpdate).toBe(false);
+    draw();
+    expect(shadow.needsUpdate).toBe(true);
+    draw('title');
+    expect(shadow.needsUpdate).toBe(true);
+    draw('race', false);
+    draw('race', true);
+    expect(shadow.needsUpdate).toBe(true);
+
+    renderer.setQualityTier(2);
+    expect(bloom).toHaveBeenLastCalledWith(false);
+    expect(webgl.setPixelRatio).toHaveBeenLastCalledWith(0.85);
+    expect(shadow).toMatchObject({ enabled: true, autoUpdate: false });
+    draw('race', false);
+    expect(shadow.needsUpdate).toBe(true);
+
+    renderer.setQualityTier(3);
+    expect(webgl.setPixelRatio).toHaveBeenLastCalledWith(0.75);
+    expect(renderer['sun'].castShadow).toBe(true);
+    expect(shadow).toMatchObject({ enabled: true, autoUpdate: false });
+    for (const needsUpdate of [true, false, false, false, true, false]) {
+      draw('race', false);
+      expect(shadow.needsUpdate).toBe(needsUpdate);
+    }
+    draw('race', true);
+    expect(shadow.needsUpdate).toBe(true);
+
+    renderer.setQualityTier(0);
+    expect(webgl.setPixelRatio).toHaveBeenLastCalledWith(1.5);
+    expect(resizePost).toHaveBeenLastCalledWith(640, 360, 1);
+    expect(renderer['sun'].castShadow).toBe(true);
+    expect(shadow).toMatchObject({ enabled: true, autoUpdate: true });
+    expect(bloom).toHaveBeenLastCalledWith(true);
+  } finally {
+    renderer.dispose();
+  }
+});
+
+it('preserves the initial mobile DPR cap', () => {
+  const { renderer, webgl } = setupReplayRenderer(true);
+  try {
+    expect(webgl.setPixelRatio).toHaveBeenLastCalledWith(1.25);
+    renderer.setQualityTier(2);
+    expect(webgl.setPixelRatio).toHaveBeenLastCalledWith(0.85);
+  } finally {
+    renderer.dispose();
+  }
+});
+
+it('uploads only active dust and mark prefixes and skips uploads once the pools are empty', () => {
+  const { state, renderer } = setupReplayRenderer();
+  const { surface, drift, marks } = renderer['dustMeshes'];
+  const previous = captureRenderSnapshot(state);
+  try {
+    renderer.update(state, previous, 1, 0, 'race');
+    const emptySurfaceVersion = surface.instanceMatrix.version;
+    state.phase = 'racing';
+    state.tick = 12;
+    state.karts[0].driftTime = 1;
+    renderer.update(state, previous, 1, 0, 'race');
+
+    expect(surface.count).toBe(0);
+    expect(surface.instanceMatrix.version).toBe(emptySurfaceVersion);
+    expect(drift.count).toBeGreaterThan(0);
+    expect(drift.instanceMatrix.updateRanges).toEqual([{ start: 0, count: drift.count * 16 }]);
+    expect(drift.instanceColor!.updateRanges).toEqual([{ start: 0, count: drift.count * 3 }]);
+    expect(marks.count).toBeGreaterThan(0);
+    expect(marks.instanceMatrix.updateRanges).toEqual([{ start: 0, count: marks.count * 16 }]);
+    const opacity = marks.geometry.getAttribute('instanceOpacity') as typeof marks.instanceMatrix;
+    expect(opacity.updateRanges).toEqual([{ start: 0, count: marks.count }]);
+
+    const marksVersion = marks.instanceMatrix.version;
+    renderer.update(state, previous, 1, 0, 'race', undefined, undefined, { mode: 'chase', focusKartId: 0, cut: true });
+    renderer.update(state, previous, 1, 0, 'race', undefined, undefined, { mode: 'chase', focusKartId: 0 });
+    expect(marks.count).toBe(0);
+    expect(marks.instanceMatrix.version).toBe(marksVersion);
   } finally {
     renderer.dispose();
   }
