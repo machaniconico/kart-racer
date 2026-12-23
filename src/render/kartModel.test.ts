@@ -162,3 +162,27 @@ describe('updateKartModelMotion', () => {
     expect(parts.steeringWheel.rotation.z).toBe(0);
   });
 });
+
+it('keeps the same batches and triangle counts for two digits and custom rim accents', () => {
+  const fillText = vi.fn();
+  const ctx = { fillRect() {}, strokeRect() {}, fillText, font: '' };
+  vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
+  try {
+    const stock = buildKartModel({ color });
+    expect(fillText).toHaveBeenLastCalledWith('1', 256, 262);
+    const custom = buildKartModel({ color, number: 99, rimColor: 0x4ceeff });
+    expect(fillText).toHaveBeenLastCalledWith('99', 256, 262);
+    const counts = (root: THREE.Object3D) => meshesOf(root).map(({ geometry }) =>
+      geometry.index?.count ?? geometry.getAttribute('position').count);
+    expect(counts(custom.body)).toEqual(counts(stock.body));
+    const rim = new THREE.Color(0x4ceeff);
+    for (const wheel of custom.wheels) {
+      const colors = (wheel.children[0] as THREE.Mesh).geometry.getAttribute('color');
+      const accent = Array.from({ length: colors.count }, (_, i) => i).some(i =>
+        new THREE.Color().fromBufferAttribute(colors, i).getHex() === rim.getHex());
+      expect(accent).toBe(true);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
