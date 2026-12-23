@@ -3,6 +3,7 @@ import { MAX_GHOST_TICKS } from '../ghost/record';
 import { createRace, getAIInput, stepRace, type InputFrame, type RaceOptions, type RaceState } from '../sim';
 
 export interface ReplayOptions extends RaceOptions {
+  mirrored?: boolean;
   seed: number;
   autoRun: boolean;
 }

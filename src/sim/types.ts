@@ -1,5 +1,7 @@
+import type { SpeedClass } from './speedClass';
 import type { ItemType, KartEffects, ProjectileKind, TrapKind } from './itemTypes';
 import type { KartClass } from './kartClasses';
+export type { SpeedClass } from './speedClass';
 export type { ItemType } from './itemTypes';
 
 export interface InputFrame {
@@ -25,7 +27,9 @@ export const CPU_LEVELS: readonly CpuLevel[] = ['easy', 'normal', 'hard'];
 export function isCpuLevel(value: unknown): value is CpuLevel {
   return (CPU_LEVELS as readonly unknown[]).includes(value);
 }
+export type CreateRaceOptions = RaceOptions;
 export interface RaceOptions {
+  speedClass?: SpeedClass;
   trackId?: TrackId; racers?: readonly RacerSpec[]; laps?: number;
   /** Defaults to 'normal', which keeps the CPU formulas bit-exact. */
   cpuLevel?: CpuLevel;
@@ -89,6 +93,7 @@ export interface RaceEvent {
   z?: number;
 }
 export interface RaceState {
+  speedClass?: SpeedClass;
   trackId: TrackId;
   laps: number;
   tick: number;

@@ -15,7 +15,7 @@ export class GhostPlayer {
     const racers = record.kartClass === undefined || record.kartClass === 'balanced'
       ? undefined
       : [{ name: 'YOU', color: 0xffbf38, human: true, kartClass: record.kartClass }];
-    this.state = createRace(record.seed, { trackId: record.trackId, laps: record.laps, karts: 1, itemBoxes: false, racers });
+    this.state = createRace(record.seed, { speedClass: record.speedClass, trackId: record.trackId, laps: record.laps, karts: 1, itemBoxes: false, racers });
     this.checkCheckpoint();
   }
 

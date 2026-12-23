@@ -1,3 +1,4 @@
+import type { RaceVariant } from '../sim/speedClass';
 import { isDangerZone, knockoutStandings, KNOCKOUT_LAPS, type KnockoutState } from '../sim/knockout';
 import { DEFAULT_LAPS, LAP_CHOICES, getRank } from '../sim/laps';
 import { getFinishTimeRemaining, isRaceTimedOut, windAt } from '../sim/race';
@@ -176,6 +177,14 @@ export class GameUI {
             <button type="button" id="start-daily" aria-describedby="daily-course">挑戦する</button>
           </section>
           <fieldset id="kart-class-select" class="kart-class-select"><legend>KART</legend><div class="kart-class-options">${kartClassOptions}</div><div id="kart-class-bars" class="kart-class-bars" data-kart-class="balanced" aria-label="カート性能">${kartClassBarsHtml('balanced')}</div></fieldset>
+          <fieldset id="race-variant" class="kart-class-select">
+            <legend>ソロ設定</legend>
+            <div class="kart-class-options">
+              ${radio('variant-option', 'speed-class', '150cc', '150cc', true)}
+              ${radio('variant-option', 'speed-class', '200cc', '200cc', false)}
+              <label class="variant-option"><input id="mirrored" type="checkbox" role="switch"><span>ミラー</span></label>
+            </div>
+          </fieldset>
           <label class="sens-setting touch-only"><span class="sens-name">ステア感度</span><input id="sens-title" class="sens-slider" type="range" min="1" max="5" step="1" value="3" aria-label="ステア感度（左: ゆるやか、右: 敏感）"><output class="sens-value">3</output></label>
           <label class="assist-setting"><span>ハンドルアシスト</span><input id="assist-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
           <label class="assist-setting"><span>自動アクセル</span><input id="auto-accel-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
@@ -210,7 +219,7 @@ export class GameUI {
         <p id="rear-threat" class="rear-threat-badge" role="status" hidden></p>
         <p id="item-announce" class="item-announce" role="status" aria-live="polite"></p>
         <div class="speed-display"><strong id="speed-value">0</strong><span>km/h</span><div id="drift-meter" class="drift-meter" data-stage="0"><div class="drift-meter-label"><span id="drift-label">MINI TURBO</span><span class="drift-levels">Ⅰ / Ⅱ</span></div><div class="drift-track"><div id="drift-fill" class="drift-fill"></div><i class="drift-threshold"></i></div></div></div>
-        <div class="minimap"><span id="minimap-course">${initialCourse}</span><canvas id="minimap-canvas" width="360" height="256" aria-label="コース全体図。明るい枠のマーカーがあなたです。"></canvas><span class="map-you"><i></i>YOU</span></div>
+        <div class="minimap"><span class="map-heading"><span id="minimap-course">${initialCourse}</span><b id="speed-badge" hidden>200cc</b><b id="mirror-badge" hidden>MIRROR</b></span><canvas id="minimap-canvas" width="360" height="256" aria-label="コース全体図。明るい枠のマーカーがあなたです。"></canvas><span class="map-you"><i></i>YOU</span></div>
         <div class="touch-controls" aria-label="タッチ操作">
           <div class="steering-area"><button id="auto-accelerate" class="auto-button" type="button" aria-pressed="false"><span class="auto-indicator"></span>自動アクセル</button><div id="steering-pad" class="steering-pad" aria-label="左右にドラッグしてハンドル操作"><span class="steering-label">STEER</span><span class="steering-arrow left">‹</span><span class="steering-arrow right">›</span><div id="steering-knob" class="steering-knob"><span></span></div></div></div>
           <div class="touch-actions"><button id="accelerate" class="touch-button accelerate-button" type="button" aria-label="アクセルを踏む">${icon('<path d="m6 14 6-6 6 6m-12 5 6-6 6 6"/>')}<span>アクセル</span></button><button id="brake" class="touch-button brake-button" type="button" aria-label="ブレーキを踏む">${icon('<path d="M6 8h12M6 15h12"/>')}<span>ブレーキ</span></button><button id="drift" class="touch-button drift-button" type="button" aria-label="長押ししてドリフト。離すとミニターボ">${driftIcon}<span>ドリフト</span></button><button id="use-item" class="touch-button item-button" type="button" aria-label="所持アイテムを使う"><span id="item-button-icon">${emptyItem}</span><span id="item-button-name">ITEM</span></button></div>
@@ -414,14 +423,14 @@ export class GameUI {
 
   private updateRearThreat(state: RaceState): void {
     const badge = this.get('rear-threat');
-    const threat = detectRearThreat(state, this.localKartId);
+    const threat = detectRearThreat(state, this.localKartId, this.mirrored);
     badge.hidden = threat === null;
     if (!threat) { this.lastThreatKey = ''; return; }
     const urgent = threat.urgency > REAR_WARN_FLASH;
-    const key = `${threat.kind}:${urgent}`;
+    const key = `${threat.kind}:${urgent}:${threat.direction}`;
     if (key === this.lastThreatKey) return;
     this.lastThreatKey = key;
-    badge.textContent = `⚠ ${rearThreatLabel(threat.kind)}`;
+    badge.textContent = `⚠ ${rearThreatLabel(threat.kind)}${threat.direction}`;
     badge.classList.toggle('is-urgent', urgent);
   }
 
@@ -463,6 +472,22 @@ export class GameUI {
     if (mode === 'gp') this.showCupStrip(this.get('cup-select').querySelector<HTMLInputElement>('input:checked')?.value);
     else this.showCourseStrip(this.courseId);
     this.renderCourseMedals();
+  }
+
+  setVariantSelection({ speedClass, mirrored }: RaceVariant): void {
+    for (const input of this.get('race-variant').querySelectorAll<HTMLInputElement>('input[name="speed-class"]')) {
+      input.checked = input.value === (speedClass ?? '150cc');
+    }
+    this.get<HTMLInputElement>('mirrored').checked = !!mirrored;
+  }
+
+  private mirrored = false;
+
+  setRaceVariant({ speedClass, mirrored }: RaceVariant): void {
+    this.mirrored = !!mirrored;
+    this.root.classList.toggle('mirrored-race', this.mirrored);
+    this.get('speed-badge').hidden = speedClass !== '200cc';
+    this.get('mirror-badge').hidden = !mirrored;
   }
 
   /** Title kart class: radio state and the four mini stat bars. Unknown values read as balanced. */
@@ -524,8 +549,8 @@ export class GameUI {
     const box = this.get('ta-medal');
     box.hidden = !timeAttack;
     if (!timeAttack) return;
-    const medal = evaluateTaMedal(state.trackId, state.laps, best);
-    const next = nextMedalTarget(state.trackId, state.laps, best);
+    const medal = evaluateTaMedal(state.trackId, state.laps, best, state.speedClass);
+    const next = nextMedalTarget(state.trackId, state.laps, best, state.speedClass);
     box.dataset.medal = medal ?? '';
     this.get('ta-medal-badge').innerHTML = medal ? medalBadgeSvg(medal) : '';
     this.text('ta-medal-name', medal ? MEDAL_LABELS[medal] : 'NO MEDAL');

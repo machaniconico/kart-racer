@@ -1,3 +1,4 @@
+import { mirrorInputFrame } from '../sim/mirror';
 import type { InputFrame, InputSource, RaceState } from '../sim/types';
 import { playerSteerToSim } from '../sim/steer';
 import { applySteerAssist } from './assist';
@@ -33,6 +34,7 @@ export function touchSteerCurve(raw: number, level: number): number {
 
 /** Converts every local input device into the same fixed-tick simulation input. */
 export class Controls implements InputSource {
+  mirrored = false;
   private touchMode: boolean;
   private enabled = false;
   private auto = false;
@@ -187,7 +189,8 @@ export class Controls implements InputSource {
     };
     this.itemQueued = false;
     const kart = state.karts.find((candidate) => candidate.id === kartId);
-    return this.steerAssist && kart ? applySteerAssist(state, kart, frame, 1) : frame;
+    const input = mirrorInputFrame(frame, this.mirrored);
+    return this.steerAssist && kart ? applySteerAssist(state, kart, input, 1) : input;
   }
 
   private countdownThrottle(gamepad: InputFrame): number {

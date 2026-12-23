@@ -1,3 +1,4 @@
+import { SPEED_CLASS_MODIFIERS } from './speedClass';
 import { DEFAULT_LAPS, isLapCount, raceProgress, respawnLapTracking, updateLapTracking } from './laps';
 import { getAIInput } from './ai';
 import { random } from './random';
@@ -88,6 +89,7 @@ export function createRace(seed: number, options: RaceOptions = {}): RaceState {
     racingTicks: 0, time: 0, karts: [], boxes: [], projectiles: [], traps: [], events: [], nextEntityId: 100, trackId: track.def.id,
     cpuLevel,
   };
+  if (options.speedClass === '200cc') state.speedClass = '200cc';
   for (let id = 0; id < karts; id++) {
     // Start the player at the rear so the chase camera sees the whole grid ahead.
     const gridSlot = karts - 1 - id;
@@ -419,14 +421,18 @@ function advanceKart(track: Track, state: RaceState, kart: KartState, input: Inp
   if (onGrass) maxSpeed = Math.min(maxSpeed, kart.boostTime > 0 ? 26 : 14);
   // Dirt mirrors grass: boosting raises its cap to 26, but the cap always holds.
   else if (onDirt) maxSpeed = Math.min(maxSpeed, kart.boostTime > 0 ? 26 : 20);
+  const highSpeed = state.speedClass === '200cc' ? SPEED_CLASS_MODIFIERS['200cc'] : undefined;
+  if (highSpeed) maxSpeed *= kart.boostTime > 0 ? highSpeed.boostSpeed : highSpeed.topSpeed;
   if (kart.finishTime !== null) maxSpeed = 12;
   const spinning = kart.spinTime > 0;
   // Dirt stops driving at its cap (boosted or not) so full throttle settles there instead of overshooting the drag.
   let acceleration = spinning || (onDirt && kart.speed >= maxSpeed) ? 0 :
     input.throttle * (kart.boostTime > 0 ? 36 : onGrass ? 13 : onIce ? 15 : onDirt ? 16 : 22);
   acceleration *= classStats.accel;
+  if (highSpeed) acceleration *= highSpeed.acceleration;
   if (grade !== 0 && acceleration !== 0) acceleration *= Math.max(0.5, Math.min(1.3, 1 - 0.8 * grade));
-  const deceleration = spinning ? 12 : input.brake ? (onIce ? 18 : 42) : input.throttle > 0 ? 2.1 : onIce ? 1.8 : 5.5;
+  let deceleration = spinning ? 12 : input.brake ? (onIce ? 18 : 42) : input.throttle > 0 ? 2.1 : onIce ? 1.8 : 5.5;
+  if (highSpeed && input.brake && !spinning) deceleration *= highSpeed.brake;
   kart.speed = Math.max(0, kart.speed + (acceleration - deceleration) * FIXED_DT);
   // Gravity acts only while coasting or braking; a downhill roll never exceeds maxSpeed.
   // Static friction: a kart below 0.5 m/s stays put, so grids and stops never creep downhill.
@@ -449,6 +455,7 @@ function advanceKart(track: Track, state: RaceState, kart: KartState, input: Inp
         turnRate *= 1 + 0.3 * Math.min(1, Math.abs(roll) / (track.def.physics.maxRoll ?? 0.35));
       }
     } else if (roll !== 0 && steering * roll < 0) turnRate *= 1 + 0.3 * Math.abs(roll) / 0.35;
+    if (highSpeed) turnRate *= highSpeed.turnRate;
     kart.heading += steering * turnRate * FIXED_DT;
     kart.heading = Math.atan2(Math.sin(kart.heading), Math.cos(kart.heading));
   }

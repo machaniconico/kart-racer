@@ -682,12 +682,23 @@ export class GameRenderer {
     this.dustWarmed = true;
   }
 
-  capturePhoto(renderFn?: () => void): string | null {
+  capturePhoto(renderFn?: () => void, mirrored = false): string | null {
     try {
       // Read synchronously before the browser discards the drawing buffer.
       if (renderFn) renderFn();
       else this.post.render(0, 0, this.impact, this.reducedMotion);
-      const png = this.renderer.domElement.toDataURL('image/png');
+      let image = this.renderer.domElement;
+      if (mirrored) {
+        const copy = document.createElement('canvas');
+        copy.width = image.width;
+        copy.height = image.height;
+        const ctx = copy.getContext('2d');
+        if (!ctx) return null;
+        ctx.setTransform(-1, 0, 0, 1, image.width, 0);
+        ctx.drawImage(image, 0, 0);
+        image = copy;
+      }
+      const png = image.toDataURL('image/png');
       return png.startsWith('data:image/png') ? png : null;
     } catch {
       return null;

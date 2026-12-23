@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getTrack, TRACK_IDS } from '../sim/tracks';
-import { evaluateTaMedal, medalTargets, nextMedalTarget } from './medals';
+import { evaluateTaMedal, MEDAL_ORDER, medalTargets, nextMedalTarget, taMedalThresholds } from './medals';
 
 describe('medalTargets', () => {
   it('derives gold < silver < bronze from length, laps and speed', () => {
@@ -19,6 +19,13 @@ describe('medalTargets', () => {
     const fast = medalTargets('speedway', 1).gold / getTrack('speedway').length;
     const base = 1 / 34.5;
     expect(fast).toBeLessThan(base);
+  });
+
+  it('divides every 200cc target by 1.24 and preserves the default targets at 150cc', () => {
+    const defaults = taMedalThresholds('speedway', 3);
+    const fast = taMedalThresholds('speedway', 3, '200cc');
+    expect(taMedalThresholds('speedway', 3, '150cc')).toEqual(defaults);
+    for (const medal of MEDAL_ORDER) expect(fast[medal]).toBe(defaults[medal] / 1.24);
   });
 
   it('yields finite positive targets for every course', () => {
@@ -51,6 +58,13 @@ describe('evaluateTaMedal', () => {
     }
   });
 
+  it('evaluates each 200cc target inclusively and rejects times above its bronze target', () => {
+    const fast = taMedalThresholds('meadow', 3, '200cc');
+    for (const medal of MEDAL_ORDER) expect(evaluateTaMedal('meadow', 3, fast[medal], '200cc')).toBe(medal);
+    expect(evaluateTaMedal('meadow', 3, t.bronze, '200cc')).toBeNull();
+    expect(evaluateTaMedal('meadow', 3, t.bronze, '150cc')).toBe('bronze');
+  });
+
   it('returns null for bad laps or unknown tracks instead of throwing', () => {
     expect(evaluateTaMedal('meadow', 0, 10)).toBeNull();
     expect(evaluateTaMedal('nowhere' as never, 3, 10)).toBeNull();
@@ -66,5 +80,10 @@ describe('nextMedalTarget', () => {
     expect(nextMedalTarget('meadow', 3, t.silver)).toEqual({ medal: 'gold', time: t.gold });
     expect(nextMedalTarget('meadow', 3, t.gold)).toBeNull();
     expect(nextMedalTarget('meadow', 3, Number.NaN)).toEqual({ medal: 'bronze', time: t.bronze });
+  });
+
+  it('uses the 200cc targets when advancing to the next medal', () => {
+    const fast = taMedalThresholds('meadow', 3, '200cc');
+    expect(nextMedalTarget('meadow', 3, fast.bronze, '200cc')).toEqual({ medal: 'silver', time: fast.silver });
   });
 });

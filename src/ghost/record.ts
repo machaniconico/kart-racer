@@ -1,3 +1,4 @@
+import type { RaceVariant } from '../sim/speedClass';
 import type { KartClass } from '../sim/kartClasses';
 import type { InputFrame, RaceState, TrackId } from '../sim/types';
 import { encodeFrames, quantizeInput } from './codec';
@@ -6,7 +7,7 @@ export const GHOST_FORMAT = 1;
 export const CHECKPOINT_INTERVAL = 600;
 export const MAX_GHOST_TICKS = 36000;
 
-export interface GhostRecord {
+export interface GhostRecord extends RaceVariant {
   format: number;
   trackId: TrackId;
   layout: number;
@@ -21,7 +22,7 @@ export interface GhostRecord {
   kartClass?: KartClass;
 }
 
-type RecordingOptions = Pick<GhostRecord, 'trackId' | 'layout' | 'laps' | 'seed' | 'kartClass'>;
+type RecordingOptions = RaceVariant & Pick<GhostRecord, 'trackId' | 'layout' | 'laps' | 'seed' | 'kartClass'>;
 
 export class GhostRecorder {
   private readonly options: RecordingOptions;

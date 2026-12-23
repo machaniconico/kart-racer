@@ -1,3 +1,29 @@
+import { isSpeedClass, variantSuffix, type RaceVariant, type SpeedClass } from './sim/speedClass';
+
+const SPEED_KEY = 'pocket-circuit.speed-class.v1';
+const MIRROR_KEY = 'pocket-circuit.mirrored.v1';
+const VARIANT_KEY = 'pocket-circuit.best-variant.v1';
+
+export function loadSpeedClass(): SpeedClass {
+  try {
+    const value = localStorage.getItem(SPEED_KEY);
+    if (isSpeedClass(value)) return value;
+  } catch { /* Storage unavailable. */ }
+  return '150cc';
+}
+
+export function saveSpeedClass(value: SpeedClass): void {
+  try { if (isSpeedClass(value)) localStorage.setItem(SPEED_KEY, value); } catch { /* Storage unavailable. */ }
+}
+
+export function loadMirrored(): boolean {
+  try { return localStorage.getItem(MIRROR_KEY) === 'true'; } catch { return false; }
+}
+
+export function saveMirrored(value: boolean): void {
+  try { localStorage.setItem(MIRROR_KEY, String(value)); } catch { /* Storage unavailable. */ }
+}
+
 const BEST_KEY = 'pocket-circuit.best.v1';
 const BEST_KEY_V2 = 'pocket-circuit.best.v2';
 const BEST_KEY_V3 = 'pocket-circuit.best.v3';
@@ -101,15 +127,17 @@ function readBestsV3(): Record<string, BestRecord> {
   return migrated;
 }
 
-function readV4(): BestsV4 | null {
-  const raw = localStorage.getItem(BEST_KEY_V4);
+function readV4(storageKey = BEST_KEY_V4): BestsV4 | null {
+  const raw = localStorage.getItem(storageKey);
   if (raw === null) return null;
   const out: BestsV4 = {};
   try {
     const parsed: unknown = JSON.parse(raw);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       for (const [key, byLaps] of Object.entries(parsed)) {
-        if (!KNOWN_TRACK_IDS.has(key) || !byLaps || typeof byLaps !== 'object' || Array.isArray(byLaps)) continue;
+        const validKey = storageKey === BEST_KEY_V4 ? KNOWN_TRACK_IDS.has(key)
+          : KNOWN_TRACK_IDS.has(key.split(':')[0]!) && /^[a-z]+:(150cc:true|200cc:(true|false))$/.test(key);
+        if (!validKey || !byLaps || typeof byLaps !== 'object' || Array.isArray(byLaps)) continue;
         for (const [laps, value] of Object.entries(byLaps)) {
           if (!validLaps(Number(laps)) || String(Number(laps)) !== laps || !value || typeof value !== 'object') continue;
           const { time, layout } = value as { time?: unknown; layout?: unknown };
@@ -134,10 +162,12 @@ function readBests(): BestsV4 {
 }
 
 /** Only a record taken on the same course layout and lap count counts; `layout` is TrackDef.layoutVersion (1 when omitted). */
-export function loadBest(trackId: string, layout = 1, laps = 3): number | null {
+export function loadBest(trackId: string, layout = 1, laps = 3, variant?: RaceVariant): number | null {
   try {
     if (!KNOWN_TRACK_IDS.has(trackId) || !validLaps(laps)) return null;
-    const bests = readBests();
+    const suffix = variantSuffix(variant);
+    const bests = suffix ? readV4(VARIANT_KEY) ?? {} : readBests();
+    trackId += suffix;
     if (!Object.prototype.hasOwnProperty.call(bests, trackId)) return null;
     const byLaps = bests[trackId];
     if (!Object.prototype.hasOwnProperty.call(byLaps, String(laps))) return null;
@@ -146,12 +176,14 @@ export function loadBest(trackId: string, layout = 1, laps = 3): number | null {
   } catch { return null; }
 }
 
-export function saveBest(trackId: string, time: number, layout = 1, laps = 3): void {
+export function saveBest(trackId: string, time: number, layout = 1, laps = 3, variant?: RaceVariant): void {
   if (!KNOWN_TRACK_IDS.has(trackId) || !validTime(time) || !validLayout(layout) || !validLaps(laps)) return;
   try {
-    const bests = readBests();
+    const suffix = variantSuffix(variant);
+    const bests = suffix ? readV4(VARIANT_KEY) ?? {} : readBests();
+    trackId += suffix;
     (bests[trackId] ??= {})[String(laps)] = { time, layout };
-    localStorage.setItem(BEST_KEY_V4, JSON.stringify(bests));
+    localStorage.setItem(suffix ? VARIANT_KEY : BEST_KEY_V4, JSON.stringify(bests));
   } catch { /* Private browsing can deny storage. */ }
 }
 

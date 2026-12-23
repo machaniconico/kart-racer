@@ -2,7 +2,7 @@ import { createKnockoutState, KNOCKOUT_LAPS, stepKnockout, type KnockoutState } 
 import { createRace, NEUTRAL_INPUT, stepRace } from './sim/race';
 import type { InputFrame, RaceOptions, RaceState } from './sim/types';
 
-export function createKnockoutRace(seed: number, options: Pick<RaceOptions, 'trackId' | 'cpuLevel' | 'racers'>) {
+export function createKnockoutRace(seed: number, options: Pick<RaceOptions, 'trackId' | 'cpuLevel' | 'speedClass' | 'racers'>) {
   // Keep the shared 1–3 lap validator (including online and replay formats) intact.
   const state = createRace(seed, { ...options, karts: 8 });
   state.laps = KNOCKOUT_LAPS;

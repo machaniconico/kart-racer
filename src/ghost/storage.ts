@@ -1,3 +1,4 @@
+import { isSpeedClass, variantSuffix, type RaceVariant } from '../sim/speedClass';
 import { isKartClass } from '../sim/kartClasses';
 import { TRACK_IDS } from '../sim/tracks';
 import { decodeFrames } from './codec';
@@ -35,6 +36,8 @@ function readRecords(key: string): Record<string, unknown> {
 
 export function validGhostData(value: unknown, maxLaps: number): value is Omit<GhostRecord, 'kartClass'> & { kartClass?: unknown } {
   if (!isObject(value) || value.format !== GHOST_FORMAT || typeof value.trackId !== 'string' ||
+    ('speedClass' in value && !isSpeedClass(value.speedClass)) ||
+    ('mirrored' in value && typeof value.mirrored !== 'boolean') ||
     !knownTracks.has(value.trackId) || !validLayout(value.layout) ||
     !validLaps(value.laps, maxLaps) ||
     !Number.isSafeInteger(value.seed) || !validTime(value.time) ||
@@ -59,40 +62,40 @@ function validGhost(value: unknown): value is GhostRecord {
   return true;
 }
 
-export function loadGhost(trackId: string, layout: number, laps: number): GhostRecord | null {
+export function loadGhost(trackId: string, layout: number, laps: number, variant?: RaceVariant): GhostRecord | null {
   try {
     if (!knownTracks.has(trackId) || !validLayout(layout) || !validLaps(laps)) return null;
-    const byLaps = readRecords(GHOST_KEY)[trackId];
+    const byLaps = readRecords(GHOST_KEY + variantSuffix(variant))[trackId];
     const record = isObject(byLaps) ? byLaps[String(laps)] : null;
-    return validGhost(record) && record.trackId === trackId && record.layout === layout && record.laps === laps ? record : null;
+    return validGhost(record) && variantSuffix(record) === variantSuffix(variant) && record.trackId === trackId && record.layout === layout && record.laps === laps ? record : null;
   } catch { return null; }
 }
 
 export function saveGhost(record: GhostRecord): void {
   try {
     if (!validGhost(record)) return;
-    const records = readRecords(GHOST_KEY);
+    const records = readRecords(GHOST_KEY + variantSuffix(record));
     const existing = records[record.trackId];
     const byLaps = isObject(existing) ? existing : {};
     byLaps[String(record.laps)] = record;
     records[record.trackId] = byLaps;
-    localStorage.setItem(GHOST_KEY, JSON.stringify(records));
+    localStorage.setItem(GHOST_KEY + variantSuffix(record), JSON.stringify(records));
   } catch { /* Racing remains usable when storage is unavailable or full. */ }
 }
 
-export function loadBestLap(trackId: string, layout: number): number | null {
+export function loadBestLap(trackId: string, layout: number, variant?: RaceVariant): number | null {
   try {
     if (!knownTracks.has(trackId) || !validLayout(layout)) return null;
-    const record = readRecords(BEST_LAP_KEY)[trackId];
+    const record = readRecords(BEST_LAP_KEY + variantSuffix(variant))[trackId];
     return isObject(record) && record.layout === layout && validTime(record.time) ? record.time : null;
   } catch { return null; }
 }
 
-export function saveBestLap(trackId: string, layout: number, time: number): void {
+export function saveBestLap(trackId: string, layout: number, time: number, variant?: RaceVariant): void {
   try {
     if (!knownTracks.has(trackId) || !validLayout(layout) || !validTime(time)) return;
-    const records = readRecords(BEST_LAP_KEY);
+    const records = readRecords(BEST_LAP_KEY + variantSuffix(variant));
     records[trackId] = { time, layout };
-    localStorage.setItem(BEST_LAP_KEY, JSON.stringify(records));
+    localStorage.setItem(BEST_LAP_KEY + variantSuffix(variant), JSON.stringify(records));
   } catch { /* Racing remains usable when storage is unavailable or full. */ }
 }

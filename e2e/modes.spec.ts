@@ -204,3 +204,42 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 390, height: 844 }
     }
   });
 }
+
+test('daily result shares a playable friend ghost without replacing personal records', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 23, 12));
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined });
+  });
+  await openTitle(page);
+  await page.locator('#start-daily').click();
+  const race = await page.evaluate(() => {
+    const debug = window.__kartDebug;
+    const { trackId, laps, karts } = debug.state;
+    debug.advance(36000, true);
+    return { trackId, laps, time: karts[0].finishTime };
+  });
+  expect(race.laps).toBe(3);
+  expect(race.time).toBeGreaterThan(0);
+  await expect(page.locator('#daily-badge')).toContainText('デイリー達成');
+  await page.locator('#share-ghost').click();
+  await expect(page.locator('#share-fallback')).toBeVisible();
+  const value = await page.locator('#share-fallback').inputValue();
+  expect(value).toContain('KC1:');
+  await page.locator('#back-title').click();
+  await expect(page.locator('#daily-best')).toContainText('BEST');
+  await page.locator('#ghost-code').fill(value);
+  await page.locator('#ghost-code').press('Enter');
+  await expect(page.locator('#ghost-status')).toContainText('読み込みました');
+  await expectNoHorizontalOverflow(page);
+  await page.locator('#start-race').click();
+  expect(await page.evaluate(() => {
+    const d = window.__kartDebug;
+    return [d.state.trackId, d.ghost?.recordTime, d.timeAttackRecord(d.state.trackId, 3)];
+  })).toEqual([race.trackId, race.time, null]);
+  await page.locator('#pause-race').click();
+  await page.locator('#quit-race').click();
+  await page.locator('#clear-ghost').click();
+  await expect(page.locator('#ghost-opponent')).toBeEmpty();
+});

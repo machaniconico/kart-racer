@@ -29,13 +29,13 @@ import type { GrandPrix } from './gp/grandPrix';
 import { createRace, FIXED_DT, getAIInput, getTrack, projectToTrack, rollAt, sampleTrack, slopeAt, stepRace, surfaceHeightAt, TRACK_IDS } from './sim';
 import { widthAt } from './sim/corridor';
 import { DEFAULT_LAPS, isLapCount } from './sim/laps';
-import { isCpuLevel, isKartClass } from './sim';
+import { isCpuLevel, isKartClass, isSpeedClass, variantSuffix, type RaceVariant } from './sim';
 import type { CpuLevel, InputFrame, InputSource, KartClass, RacerSpec, RaceEvent, RaceOptions, RaceState, TrackId } from './sim';
 import { GameUI, formatPreciseTime } from './ui/GameUI';
 import type { PlayMode } from './ui/GameUI';
 import { GrandPrixUI } from './ui/GrandPrixUI';
 import { LobbyUI } from './ui/LobbyUI';
-import { loadAutoAccelerate, loadBest, loadCpuLevel, loadCupTrophies, loadKartClass, loadMuted, loadSensitivity, loadSteerAssist, saveAutoAccelerate, saveBest, saveCpuLevel, saveCupTrophy, saveKartClass, saveMuted, saveSensitivity, saveSteerAssist } from './storage';
+import { loadSpeedClass, loadMirrored, saveSpeedClass, saveMirrored, loadAutoAccelerate, loadBest, loadCpuLevel, loadCupTrophies, loadKartClass, loadMuted, loadSensitivity, loadSteerAssist, saveAutoAccelerate, saveBest, saveCpuLevel, saveCupTrophy, saveKartClass, saveMuted, saveSensitivity, saveSteerAssist } from './storage';
 
 const root = document.querySelector<HTMLDivElement>('#app')!;
 const ui = new GameUI(root, 0);
@@ -97,6 +97,16 @@ ui.setCpuLevel(cpuLevel);
 let cupId: string = CUPS[0].id;
 let kartClass: KartClass = loadKartClass();
 ui.setKartClass(kartClass);
+const selection = { speedClass: loadSpeedClass(), mirrored: loadMirrored() };
+ui.setVariantSelection(selection);
+
+function soloVariant(): RaceVariant {
+  // Omit default fields to keep legacy ghosts and share codes unchanged.
+  if (daily) return {};
+  const { speedClass = '150cc', mirrored = false } = friend ?? selection;
+  if (speedClass === '150cc' && !mirrored) return {};
+  return { speedClass, mirrored };
+}
 ui.setCupTrophies(loadCupTrophies(), cpuLevel);
 /** The Grand Prix in progress; only in memory, so a reload or return to title discards it. */
 let gp: GrandPrix | null = null;
@@ -154,16 +164,18 @@ function showCupTrophies(): void {
   ui.setCupTrophies(loadCupTrophies(), cpuLevel);
 }
 
-let medalCache: { laps: number; medals: Partial<Record<TrackId, TaMedal>> } | null = null;
-/** Best time-attack medal per course for the selected lap count (ghost record times); cached until a new record is saved. */
-function taMedals(): Partial<Record<TrackId, TaMedal>> {
-  if (medalCache?.laps === soloLaps) return medalCache.medals;
+let medalCache: { key: string; medals: Partial<Record<TrackId, TaMedal>> } | null = null;
+/** Best time-attack medal per course for the selected lap count and variant. */
+function taMedals(variant: RaceVariant): Partial<Record<TrackId, TaMedal>> {
+  const key = `${soloLaps}${variantSuffix(variant)}`;
+  if (medalCache?.key === key) return medalCache.medals;
   const medals: Partial<Record<TrackId, TaMedal>> = {};
   for (const id of TRACK_IDS) {
-    const medal = evaluateTaMedal(id, soloLaps, loadGhost(id, getTrack(id).def.layoutVersion ?? 1, soloLaps)?.time);
+    const best = loadGhost(id, getTrack(id).def.layoutVersion ?? 1, soloLaps, variant)?.time;
+    const medal = evaluateTaMedal(id, soloLaps, best, variant.speedClass);
     if (medal) medals[id] = medal;
   }
-  medalCache = { laps: soloLaps, medals };
+  medalCache = { key, medals };
   return medals;
 }
 
@@ -172,7 +184,7 @@ function createTitleDemo(trackId: TrackId): RaceState {
 }
 
 let state = createTitleDemo(course);
-ui.setCourse(course, loadBest(course, getTrack(course).def.layoutVersion ?? 1, state.laps));
+ui.setCourse(course, loadBest(course, getTrack(course).def.layoutVersion ?? 1, state.laps, selection));
 const cpuSource: InputSource = { sample: getAIInput };
 const soloSources: InputSource[] = state.karts.map((kart) => kart.id === 0 ? controls : cpuSource);
 // The host swaps in HostSession.inputSource(slot); solo keeps controls + CPU.
@@ -251,9 +263,10 @@ let replayRecorder: ReplayRecorder | null = null;
 let replayData: ReplayData | null = null;
 
 function createSoloRace(seed: number, options: RaceOptions): RaceState {
-  const next = createRace(seed, options);
+  const variant = soloVariant();
+  const next = createRace(seed, { ...options, ...variant });
   replayRecorder = new ReplayRecorder({
-    ...options, seed, autoRun, karts: next.karts.length, cpuLevel: next.cpuLevel, itemBoxes: options.itemBoxes ?? true,
+    ...options, ...variant, seed, autoRun, karts: next.karts.length, cpuLevel: next.cpuLevel, itemBoxes: options.itemBoxes ?? true,
   });
   return next;
 }
@@ -272,10 +285,10 @@ function start(): void {
     const raceClass = daily?.kartClass ?? kartClass;
     const next = createSoloRace(raceSeed, { trackId: course, laps: soloLaps, karts: 1, itemBoxes: false, racers: playerRacers(raceClass) });
     const layout = getTrack(course).def.layoutVersion ?? 1;
-    recorder = new GhostRecorder({ trackId: course, layout, laps: soloLaps, seed: raceSeed, kartClass: raceClass });
+    recorder = new GhostRecorder({ ...soloVariant(), trackId: course, layout, laps: soloLaps, seed: raceSeed, kartClass: raceClass });
     recorder.checkpoint(next.tick, next);
     lastCheckpointTick = next.tick;
-    const record = daily ? null : friend ?? loadGhost(course, layout, soloLaps);
+    const record = daily ? null : friend ?? loadGhost(course, layout, soloLaps, soloVariant());
     ghost = null;
     ghostRecordTime = null;
     if (record) {
@@ -294,7 +307,7 @@ function start(): void {
     clearTimeAttack();
     inputSources = soloSources;
     if (playMode === 'knockout') {
-      const race = createKnockoutRace(seed(), { trackId: course, cpuLevel, racers: playerRacers() });
+      const race = createKnockoutRace(seed(), { ...soloVariant(), trackId: course, cpuLevel, racers: playerRacers() });
       launch(race.state, race.ko);
     } else {
       launch(createSoloRace(seed(), { trackId: course, laps: soloLaps, cpuLevel, racers: playerRacers() }));
@@ -315,8 +328,9 @@ function clearTimeAttack(): void {
 function showTimeAttackBest(): void {
   if (playMode !== 'timeattack') return;
   const layout = getTrack(course).def.layoutVersion ?? 1;
-  ui.setTimeAttackBest(loadGhost(course, layout, soloLaps)?.time ?? null, loadBestLap(course, layout));
-  ui.setCourseMedals(taMedals());
+  const variant = soloVariant();
+  ui.setTimeAttackBest(loadGhost(course, layout, soloLaps, variant)?.time ?? null, loadBestLap(course, layout, variant));
+  ui.setCourseMedals(taMedals(variant));
 }
 
 /** Results -> Grand Prix standings. */
@@ -338,6 +352,9 @@ function gpNext(): void {
 }
 
 function launch(next: RaceState, ko: KnockoutState | null = null): void {
+  const variant = mode === 'solo' ? soloVariant() : {};
+  controls.mirrored = !!variant.mirrored;
+  ui.setRaceVariant(variant);
   finishedGhost = null;
   ui.setChallengeResult(false);
   knockout = ko;
@@ -402,6 +419,8 @@ function confirmLeave(value: boolean): void {
 }
 
 function title(): void {
+  controls.mirrored = false;
+  ui.setRaceVariant({});
   daily = null;
   finishedGhost = null;
   refreshDaily();
@@ -431,7 +450,7 @@ function title(): void {
   controls.setEnabled(false);
   audio.suspend();
   ui.setPaused(false);
-  ui.setCourse(course, loadBest(course, getTrack(course).def.layoutVersion ?? 1, state.laps));
+  ui.setCourse(course, loadBest(course, getTrack(course).def.layoutVersion ?? 1, state.laps, selection));
   showTimeAttackBest();
   showCupTrophies();
   ui.show('title');
@@ -445,7 +464,7 @@ function selectCourse(id: TrackId): void {
   state = createTitleDemo(course);
   previous = captureRenderSnapshot(state);
   if (renderer && renderer.getTrackId() !== state.trackId) recreateRenderer(localId);
-  ui.setCourse(course, loadBest(course, getTrack(course).def.layoutVersion ?? 1, state.laps));
+  ui.setCourse(course, loadBest(course, getTrack(course).def.layoutVersion ?? 1, state.laps, selection));
   showTimeAttackBest();
 }
 
@@ -463,10 +482,11 @@ function showTitleTrack(): void {
 
 function setPlayMode(next: PlayMode): void {
   if (screen !== 'title' || fatal || !PLAY_MODES.includes(next)) return;
+  if (next !== 'timeattack' && friend) clearFriend('タイムアタック終了のため対戦を解除しました。');
   playMode = next;
   for (const input of root.querySelectorAll<HTMLInputElement>('#mode-select input')) input.checked = input.value === next;
   ui.setPlayMode(next);
-  ui.setLaps(soloLaps, next === 'timeattack' ? null : loadBest(course, getTrack(course).def.layoutVersion ?? 1, soloLaps));
+  ui.setLaps(soloLaps, next === 'timeattack' ? null : loadBest(course, getTrack(course).def.layoutVersion ?? 1, soloLaps, selection));
   if (next === 'timeattack') showTimeAttackBest();
   showTitleTrack();
 }
@@ -503,10 +523,12 @@ function finish(): void {
     ui.show('results');
     return;
   }
-  const previousBest = loadBest(state.trackId, getTrack(state.trackId).def.layoutVersion ?? 1, state.laps);
+  const variant = mode === 'solo' ? soloVariant() : {};
+  const layout = getTrack(state.trackId).def.layoutVersion ?? 1;
+  const previousBest = loadBest(state.trackId, layout, state.laps, variant);
   // Online and auto-run races never update the personal best.
   const isRecord = mode === 'solo' && !usedAutoRun && time !== null && (previousBest === null || time < previousBest);
-  if (isRecord) saveBest(state.trackId, time, getTrack(state.trackId).def.layoutVersion ?? 1, state.laps);
+  if (isRecord) saveBest(state.trackId, time, layout, state.laps, variant);
   if (mode !== 'solo') lobby.render((host ?? guest)?.roster ?? null, 'results');
   if (gp && mode === 'solo') {
     gp = recordRace(gp, state);
@@ -531,7 +553,7 @@ function finishTimeAttack(): void {
     const improved = eligible && (!previous || time < previous.time);
     let badge = usedAutoRun ? 'オートラン · 記録対象外' : '未完走';
     if (eligible) {
-      const medal = evaluateTaMedal(daily.trackId, daily.laps, time);
+      const medal = evaluateTaMedal(daily.trackId, daily.laps, time, state.speedClass);
       const saved = saveDailyCompletion(daily.dateKey, { time, medal });
       badge = 'デイリー達成' + (saved ? '' : ' · 保存できませんでした');
     }
@@ -540,14 +562,15 @@ function finishTimeAttack(): void {
     return;
   }
   ui.setChallengeResult(!!record);
-  const previousBest = loadGhost(state.trackId, layout, state.laps)?.time ?? null;
+  const variant = soloVariant();
+  const previousBest = loadGhost(state.trackId, layout, state.laps, variant)?.time ?? null;
   const isRecord = !usedAutoRun && record !== null && (previousBest === null || record.time < previousBest);
   if (isRecord) { saveGhost(record); medalCache = null; }
   const lapTimes = state.karts[0]!.lapTimes;
   const lap = lapTimes.length > 0 ? Math.min(...lapTimes) : null;
-  const previousLap = loadBestLap(state.trackId, layout);
+  const previousLap = loadBestLap(state.trackId, layout, variant);
   const isLapRecord = !usedAutoRun && lap !== null && (previousLap === null || lap < previousLap);
-  if (isLapRecord) saveBestLap(state.trackId, layout, lap);
+  if (isLapRecord) saveBestLap(state.trackId, layout, lap, variant);
   ui.showResults(state, isRecord ? record.time : previousBest, isRecord, { bestLap: isLapRecord ? lap : previousLap, isLapRecord });
 }
 
@@ -559,6 +582,7 @@ function setLocal(next: typeof mode, id: number): void {
   // returning to solo restores the title's selected mode.
   // Before setMode so the retry label follows the restored play mode.
   if (next !== 'solo') {
+    if (friend) clearFriend('オンライン対戦に切り替えたため対戦を解除しました。');
     gp = null;
     gpUi.hide();
   }
@@ -872,6 +896,20 @@ const lobby = new LobbyUI(root, {
   },
 }, TRACK_IDS.map((id) => ({ id, name: getTrack(id).def.name })));
 
+root.querySelector('#race-variant')?.addEventListener('change', ({ target }) => {
+  if (!(target instanceof HTMLInputElement) || screen !== 'title' || fatal) return;
+  if (target.id === 'mirrored') {
+    selection.mirrored = target.checked;
+    saveMirrored(selection.mirrored);
+  } else if (isSpeedClass(target.value)) {
+    selection.speedClass = target.value;
+    saveSpeedClass(selection.speedClass);
+  }
+  if (friend) clearFriend('ソロ設定の変更により対戦を解除しました。');
+  if (playMode === 'timeattack') showTimeAttackBest();
+  else ui.setBest(loadBest(course, getTrack(course).def.layoutVersion ?? 1, soloLaps, selection));
+});
+
 root.querySelector('#course-select')?.addEventListener('change', (event) => {
   if (event.target instanceof HTMLInputElement) selectCourse(event.target.value as TrackId);
 });
@@ -884,7 +922,7 @@ root.querySelector('#laps-select')?.addEventListener('change', (event) => {
   soloLaps = laps;
   state = createTitleDemo(titleTrack());
   previous = captureRenderSnapshot(state);
-  ui.setLaps(laps, loadBest(course, getTrack(course).def.layoutVersion ?? 1, state.laps));
+  ui.setLaps(laps, loadBest(course, getTrack(course).def.layoutVersion ?? 1, state.laps, selection));
   showTimeAttackBest();
 });
 
@@ -933,6 +971,8 @@ function drawReplay(view: ReplayUI, elapsed: number): void {
 bind('watch-replay', () => {
   if (screen !== 'results' || mode !== 'solo' || !replayData || fatal) return;
   const player = new ReplayPlayer(replayData);
+  ui.setRaceVariant(replayData);
+  const mirrored = !!replayData.mirrored;
   const seek = (tick: number) => {
     player.seek(tick);
     replayPrevious = captureRenderSnapshot(player.state);
@@ -947,7 +987,7 @@ bind('watch-replay', () => {
   replay = new ReplayUI(root, player, {
     seek,
     // The WebGL canvas contains no DOM overlays. Render even if a camera just changed while paused.
-    capture: () => renderer?.capturePhoto(() => drawReplay(replay!, 0)) ?? null,
+    capture: () => renderer?.capturePhoto(() => drawReplay(replay!, 0), mirrored) ?? null,
     close: () => {
       replay?.destroy();
       replay = null;
@@ -965,6 +1005,7 @@ function refreshDaily(): void {
 
 function clearFriend(message: string): void {
   friend = null;
+  ui.setVariantSelection(selection);
   ui.setOpponent('');
   ui.setFriendStatus(message);
 }
@@ -984,8 +1025,9 @@ function importGhost(input: string): void {
     return;
   }
   const { record, label } = decoded;
-  selectTimeAttack(record.trackId, record.laps);
   friend = record;
+  ui.setVariantSelection(record);
+  selectTimeAttack(record.trackId, record.laps);
   ui.setOpponent(`${label || 'フレンド'} · ${getTrack(course).def.name} · ${soloLaps}周 · ${formatPreciseTime(record.time)}`);
   ui.setFriendStatus('フレンドのゴーストを読み込みました');
 }
@@ -997,6 +1039,7 @@ root.querySelector('#friend-ghost')!.addEventListener('submit', event => {
 });
 bind('clear-ghost', () => {
   clearFriend('対戦を解除しました。');
+  showTimeAttackBest();
   ghostInput.focus();
 });
 bind('start-daily', () => {
@@ -1262,7 +1305,7 @@ function createDebugBridge() {
     },
     timeAttackRecord(trackId: TrackId, laps: number) {
       if (!TRACK_IDS.includes(trackId)) return null;
-      const record = loadGhost(trackId, getTrack(trackId).def.layoutVersion ?? 1, laps);
+      const record = loadGhost(trackId, getTrack(trackId).def.layoutVersion ?? 1, laps, soloVariant());
       return record && { time: record.time, ticks: record.ticks };
     },
     get gp() { return gp && { cupId: gp.cupId, raceIndex: gp.raceIndex, standings: standings(gp) }; },

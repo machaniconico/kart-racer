@@ -5,6 +5,7 @@ import type { Projectile, RaceState } from '../sim/types';
 export interface RearThreat {
   readonly kind: ProjectileKind;
   /** 0 (edge of warning range) .. 1 (on top of the kart). */
+  readonly direction: '' | ' ←' | ' →';
   readonly urgency: number;
 }
 
@@ -34,7 +35,7 @@ function targetOf(projectile: Projectile): number | null | undefined {
  * Most urgent hostile projectile closing on the local kart: seekers (hound) locked onto it, bolts
  * (ricochet) and bombs within 36 m behind it, and skycomets targeting it from any direction.
  */
-export function detectRearThreat(state: RaceState, localKartId: number): RearThreat | null {
+export function detectRearThreat(state: RaceState, localKartId: number, mirrored = false): RearThreat | null {
   if (state.phase !== 'racing') return null;
   const player = state.karts.find((kart) => kart.id === localKartId);
   if (!player || player.finishTime !== null) return null;
@@ -77,7 +78,11 @@ export function detectRearThreat(state: RaceState, localKartId: number): RearThr
       }
     }
     const urgency = Math.max(0, Math.min(1, 1 - dist / REAR_WARN_DISTANCE));
-    if (!best || urgency > best.urgency) best = { kind: projectile.kind, urgency };
+    if (!best || urgency > best.urgency) {
+      // Positive lateral distance is left in the chase camera.
+      const left = (dx * fz - dz * fx) * (mirrored ? -1 : 1);
+      best = { kind: projectile.kind, urgency, direction: Math.abs(left) < 1 ? '' : left > 0 ? ' ←' : ' →' };
+    }
   }
   return best;
 }

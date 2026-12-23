@@ -599,12 +599,12 @@ h1 span { color: var(--lime); }
 .kart-class-select { min-width: 0; max-width: 330px; margin: 12px 0 0; padding: 0; border: 0; }
 .kart-class-select legend { margin-bottom: 4px; padding: 0; font-size: 10px; font-weight: 700; letter-spacing: .8px; }
 .kart-class-options { display: flex; gap: 5px; }
-.kart-class-option { position: relative; flex: 1 1 0; min-width: 0; min-height: 40px; cursor: pointer; touch-action: manipulation; }
-.kart-class-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-.kart-class-option span { display: grid; place-items: center; min-height: 40px; padding: 0 4px; border: 1px solid #ffffff60; border-radius: 5px; background: #173d35a6; font-size: 11px; font-weight: 800; white-space: nowrap; }
-.kart-class-option input:hover + span { background: #326957; }
-.kart-class-option input:checked + span { background: var(--lime); border-color: var(--lime); color: var(--ink); }
-.kart-class-option input:focus-visible + span { outline: 3px solid var(--lime); outline-offset: 2px; }
+:is(.kart-class-option, .variant-option) { position: relative; flex: 1 1 0; min-width: 0; min-height: 40px; cursor: pointer; touch-action: manipulation; }
+:is(.kart-class-option, .variant-option) input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+:is(.kart-class-option, .variant-option) span { display: grid; place-items: center; min-height: 40px; padding: 0 4px; border: 1px solid #ffffff60; border-radius: 5px; background: #173d35a6; font-size: 11px; font-weight: 800; white-space: nowrap; }
+:is(.kart-class-option, .variant-option) input:hover + span { background: #326957; }
+:is(.kart-class-option, .variant-option) input:checked + span { background: var(--lime); border-color: var(--lime); color: var(--ink); }
+:is(.kart-class-option, .variant-option) input:focus-visible + span { outline: 3px solid var(--lime); outline-offset: 2px; }
 .kart-class-bars { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px 8px; margin-top: 6px; }
 .kart-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .kart-stat b { font-size: 8px; font-weight: 700; letter-spacing: .4px; color: #ffffffcc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -706,3 +706,16 @@ h1 span { color: var(--lime); }
   .title-screen { scroll-padding-bottom: min(40vh, 160px); }
 }
 #app:not([data-play-mode="timeattack"]) #friend-ghost { display: none; }
+
+#race-variant .variant-option, #race-variant .variant-option span { min-height: 44px; font-size: 12px; }
+#race-variant .variant-option:last-child { margin-left: 6px; }
+#race-variant input:checked + span { box-shadow: inset 0 -3px #173d3550; }
+#mirrored + span { display: flex; align-items: center; justify-content: center; gap: 4px; }
+#mirrored + span::before { content: ''; width: 9px; height: 9px; border: 1px solid currentColor; border-radius: 50%; }
+#mirrored:checked + span::before { background: currentColor; }
+#app.mirrored-race #game-canvas, #app.mirrored-race #minimap-canvas { transform: scaleX(-1); }
+.minimap > .map-heading:first-child { display: flex; align-items: center; justify-content: center; gap: 3px; flex-wrap: wrap; }
+.map-heading b { background: var(--lime); color: var(--ink); border-radius: 999px; font-size: 9px; letter-spacing: 0; padding: 2px 5px; }
+@media (max-width: 700px), (max-height: 480px) {
+  #minimap-course { width: 100%; }
+}
