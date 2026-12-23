@@ -1,6 +1,8 @@
 import './style.css';
 import { AudioEngine } from './audio/AudioEngine';
 import { Controls } from './input/Controls';
+import { ReplayPlayer, ReplayRecorder, type ReplayData } from './replay/replay';
+import { ReplayUI } from './ui/ReplayUI';
 import { GhostPlayer } from './ghost/player';
 import { computeTaDeltaSec, totalDistance } from './ui/taDelta';
 import { CHECKPOINT_INTERVAL, GhostRecorder } from './ghost/record';
@@ -23,7 +25,7 @@ import { createRace, FIXED_DT, getAIInput, getTrack, projectToTrack, rollAt, sam
 import { widthAt } from './sim/corridor';
 import { DEFAULT_LAPS, isLapCount } from './sim/laps';
 import { isCpuLevel, isKartClass } from './sim';
-import type { CpuLevel, InputFrame, InputSource, KartClass, RacerSpec, RaceEvent, RaceState, TrackId } from './sim';
+import type { CpuLevel, InputFrame, InputSource, KartClass, RacerSpec, RaceEvent, RaceOptions, RaceState, TrackId } from './sim';
 import { GameUI } from './ui/GameUI';
 import type { PlayMode } from './ui/GameUI';
 import { GrandPrixUI } from './ui/GrandPrixUI';
@@ -171,7 +173,7 @@ const soloSources: InputSource[] = state.karts.map((kart) => kart.id === 0 ? con
 let inputSources = soloSources;
 let previous = captureRenderSnapshot(state);
 let rendererBuilds = 0;
-let screen: 'title' | 'lobby' | 'race' | 'results' | 'standings' = 'title';
+let screen: 'title' | 'lobby' | 'race' | 'results' | 'standings' | 'replay' = 'title';
 let paused = false;
 let accumulator = 0;
 let lastTime = performance.now();
@@ -218,9 +220,12 @@ let leaving = false;
 let guestAlpha = 1;
 /** Defers lobby rebuilds and gates drawing on the GPU so net polling continues (C-010, M6-07). */
 const rendererRebuild = new RendererRebuild();
+let replay: ReplayUI | null = null;
 
 function fail(message: string): void {
   fatal = true;
+  replay?.destroy();
+  replay = null;
   controls.setEnabled(false);
   audio.suspend();
   ui.showError(message);
@@ -233,6 +238,17 @@ try {
   fail('3D 表示を開始できませんでした。WebGL に対応したブラウザで、ハードウェアアクセラレーションを有効にして再読み込みしてください。');
 }
 
+let replayRecorder: ReplayRecorder | null = null;
+let replayData: ReplayData | null = null;
+
+function createSoloRace(seed: number, options: RaceOptions): RaceState {
+  const next = createRace(seed, options);
+  replayRecorder = new ReplayRecorder({
+    ...options, seed, autoRun, karts: next.karts.length, cpuLevel: next.cpuLevel, itemBoxes: options.itemBoxes ?? true,
+  });
+  return next;
+}
+
 function start(): void {
   if (fatal) return;
   cancelOnline(); // A room being created or joined must not take over the solo race.
@@ -240,11 +256,11 @@ function start(): void {
     gp = createGrandPrix(cupId, soloLaps, cpuLevel);
     clearTimeAttack();
     inputSources = soloSources;
-    launch(createRace(seed(), { trackId: nextTrack(gp)!, laps: soloLaps, cpuLevel, racers: playerRacers() }));
+    launch(createSoloRace(seed(), { trackId: nextTrack(gp)!, laps: soloLaps, cpuLevel, racers: playerRacers() }));
   } else if (playMode === 'timeattack') {
     gp = null;
     const raceSeed = seed();
-    const next = createRace(raceSeed, { trackId: course, laps: soloLaps, karts: 1, itemBoxes: false, racers: playerRacers() });
+    const next = createSoloRace(raceSeed, { trackId: course, laps: soloLaps, karts: 1, itemBoxes: false, racers: playerRacers() });
     const layout = getTrack(course).def.layoutVersion ?? 1;
     recorder = new GhostRecorder({ trackId: course, layout, laps: soloLaps, seed: raceSeed, kartClass });
     recorder.checkpoint(next.tick, next);
@@ -267,7 +283,7 @@ function start(): void {
     gp = null;
     clearTimeAttack();
     inputSources = soloSources;
-    launch(createRace(seed(), { trackId: course, laps: soloLaps, cpuLevel, racers: playerRacers() }));
+    launch(createSoloRace(seed(), { trackId: course, laps: soloLaps, cpuLevel, racers: playerRacers() }));
   }
 }
 
@@ -303,10 +319,13 @@ function gpNext(): void {
   const trackId = nextTrack(gp);
   if (isComplete(gp) || trackId === null) { title(); return; }
   gpUi.hide();
-  launch(createRace(seed(), { trackId, laps: gp.laps, cpuLevel: gp.cpuLevel, racers: playerRacers() }));
+  launch(createSoloRace(seed(), { trackId, laps: gp.laps, cpuLevel: gp.cpuLevel, racers: playerRacers() }));
 }
 
 function launch(next: RaceState): void {
+  replayData = null;
+  if (mode !== 'solo') replayRecorder = null;
+  ui.setReplayAvailable(false);
   perf?.reset();
   state = next;
   // GameRenderer is bound to one course; a different course needs a new renderer first.
@@ -365,6 +384,8 @@ function confirmLeave(value: boolean): void {
 }
 
 function title(): void {
+  replayData = replayRecorder = null;
+  ui.setReplayAvailable(false);
   const wasOnline = mode !== 'solo';
   if (wasOnline) {
     inputSources = soloSources;
@@ -443,6 +464,9 @@ function setCup(id: string): void {
 }
 
 function finish(): void {
+  replayData = mode === 'solo' ? replayRecorder?.finish() ?? null : null;
+  replayRecorder = null;
+  ui.setReplayAvailable(!!replayData?.frames.length);
   screen = 'results';
   controls.setEnabled(false);
   audio.finishRace();
@@ -559,15 +583,13 @@ function recreateRenderer(id: number): void {
 
 /** GameRenderer has no standings view; it keeps the results camera there. */
 function rendererScreen(): 'title' | 'lobby' | 'race' | 'results' {
-  return screen === 'standings' ? 'results' : screen;
+  return screen === 'standings' ? 'results' : screen === 'replay' ? 'race' : screen;
 }
 
 /** One fixed simulation tick; frame() and the debug advance() both go through here. */
 function stepOnce(inputs: InputFrame[]): void {
-  if (recorder) {
-    // Time attack: kart 0 drives the quantized input the ghost will replay. quantizeInput does not clamp.
-    const own = inputs[0]!;
-    inputs = [recorder.push({ ...own, steer: Math.max(-1, Math.min(1, own.steer)), throttle: Math.max(0, Math.min(1, own.throttle)) }), ...inputs.slice(1)];
+  if (replayRecorder) {
+    inputs[0] = recorder ? replayRecorder.pushQuantized(recorder.push(inputs[0])) : replayRecorder.push(inputs[0]);
   }
   stepRace(state, inputs);
   if (recorder && state.tick % CHECKPOINT_INTERVAL === 0 && state.tick > lastCheckpointTick) {
@@ -835,6 +857,57 @@ root.querySelector('#cpu-select')?.addEventListener('change', (event) => {
   if (event.target instanceof HTMLInputElement) setCpuLevel(event.target.value as CpuLevel);
 });
 
+// Replay owns its interpolation history. Results and GP scoring stay untouched.
+let replayPrevious: RenderSnapshot;
+let replayCut = false;
+
+function drawReplay(view: ReplayUI, elapsed: number): void {
+  const { player } = view;
+  const dt = view.paused ? 0 : elapsed * view.speed;
+  const events: RaceEvent[] = [];
+  accumulator += dt;
+  while (accumulator >= FIXED_DT && !player.finished) {
+    replayPrevious = captureRenderSnapshot(player.state);
+    player.step();
+    events.push(...player.state.events);
+    accumulator -= FIXED_DT;
+  }
+  if (dt) view.updateTime();
+  const alpha = player.finished ? 1 : accumulator / FIXED_DT;
+  renderer?.update(player.state, replayPrevious, alpha, dt, 'race', events, [], {
+    mode: view.mode, focusKartId: view.focusKartId, cut: replayCut,
+  });
+  replayCut = false;
+}
+
+bind('watch-replay', () => {
+  if (screen !== 'results' || mode !== 'solo' || !replayData || fatal) return;
+  const player = new ReplayPlayer(replayData);
+  const seek = (tick: number) => {
+    player.seek(tick);
+    replayPrevious = captureRenderSnapshot(player.state);
+    replayCut = true;
+    accumulator = 0;
+    lastTime = performance.now();
+  };
+  seek(0);
+  screen = 'replay';
+  ui.show('replay');
+  renderer?.updateGhost(null, null, 1, 0, false);
+  replay = new ReplayUI(root, player, {
+    seek,
+    // The WebGL canvas contains no DOM overlays. Render even if a camera just changed while paused.
+    capture: () => renderer?.capturePhoto(() => drawReplay(replay!, 0)) ?? null,
+    close: () => {
+      replay?.destroy();
+      replay = null;
+      screen = 'results';
+      accumulator = 0;
+      ui.show('results');
+    },
+  });
+});
+
 bind('start-race', start);
 // Grand Prix: the results' primary action leads to the standings instead of a retry.
 bind('retry-race', () => { if (mode === 'host') rematch(); else if (mode === 'solo') { if (gp) showStandings(); else start(); } });
@@ -925,6 +998,11 @@ function frame(now: number): void {
   frameGapLast = now;
   const elapsed = Math.min(Math.max((now - lastTime) / 1000, 0), 0.1);
   lastTime = now;
+  if (screen === 'replay' && replay && !fatal) {
+    drawReplay(replay, elapsed);
+    frameId = requestAnimationFrame(frame);
+    return;
+  }
   const frameEvents: RaceEvent[] = [];
   if (mode === 'guest') {
     const session = guest;
@@ -1128,6 +1206,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KART_DEBUG === '1') {
 
 if (import.meta.hot) import.meta.hot.dispose(() => {
   disposed = true;
+  replay?.destroy();
   cancelAnimationFrame(frameId);
   host?.close();
   guest?.close();

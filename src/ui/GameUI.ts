@@ -20,7 +20,7 @@ import './finish.css';
 import { detectRearThreat, rearThreatLabel, REAR_WARN_FLASH } from './rearThreat';
 import { bannerForEvents, formatTaDelta, taDeltaTone } from './taDelta';
 
-type Screen = 'title' | 'lobby' | 'race' | 'results' | 'standings';
+type Screen = 'title' | 'lobby' | 'race' | 'results' | 'standings' | 'replay';
 export type PlayMode = 'race' | 'gp' | 'timeattack';
 type Mode = 'solo' | 'host' | 'guest';
 
@@ -198,7 +198,7 @@ export class GameUI {
           <div class="finish-summary"><div><span>YOUR TIME</span><strong id="finish-time">00:00.00</strong></div><span id="new-record" class="record-badge" hidden>NEW BEST!</span><div id="ta-medal" class="ta-medal" data-medal="" hidden><span id="ta-medal-badge" class="ta-medal-badge"></span><div><strong id="ta-medal-name">NO MEDAL</strong><small id="ta-medal-next"></small></div></div><span id="best-lap-record" class="record-badge" hidden>BEST LAP!</span><div class="finish-best"><span>PERSONAL BEST</span><strong id="finish-best">—</strong></div></div>
           <ol id="leaderboard" class="leaderboard" aria-label="レース順位"></ol>
           <p id="result-laps" class="result-laps"></p>
-          <div class="result-actions"><button id="retry-race" class="primary-button" type="button"><span id="retry-label">もう一度走る</span>${arrow}</button><button id="back-title" class="secondary-button" type="button">タイトルへ</button></div>
+          <div class="result-actions"><button id="retry-race" class="primary-button" type="button"><span id="retry-label">もう一度走る</span>${arrow}</button><button id="watch-replay" class="secondary-button" type="button" hidden>リプレイ</button><button id="back-title" class="secondary-button" type="button">タイトルへ</button></div>
         </div>
       </section>
 
@@ -255,7 +255,12 @@ export class GameUI {
       { duration: 260, easing: 'ease-out' });
   }
 
+  setReplayAvailable(available: boolean): void {
+    this.get('watch-replay').hidden = !available;
+  }
+
   show(screen: Screen): void {
+    const returningFromReplay = this.screen === 'replay';
     this.screenFlash?.cancel();
     this.screenFlash = undefined;
     if (screen !== 'race') updateInkOverlay(0);
@@ -279,11 +284,11 @@ export class GameUI {
       this.get('rear-threat').hidden = true;
       this.get('ta-delta').hidden = true;
       this.canvas.focus({ preventScroll: true });
-    } else if (screen !== 'lobby' && screen !== 'standings') {
+    } else if (screen === 'title' || screen === 'results') {
       requestAnimationFrame(() => {
         if (this.screen === screen && !this.paused && this.get('error-dialog').hidden) {
           const retry = this.get('retry-race').hidden ? 'back-title' : 'retry-race';
-          this.get(screen === 'title' ? 'start-race' : retry).focus({ preventScroll: true });
+          this.get(screen === 'title' ? 'start-race' : returningFromReplay ? 'watch-replay' : retry).focus({ preventScroll: true });
         }
       });
     }

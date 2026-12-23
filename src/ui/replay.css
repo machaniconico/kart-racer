@@ -1,0 +1,59 @@
+.result-actions:has(#watch-replay:not([hidden])) { grid-template-columns: 1.35fr 1fr 1fr; }
+@media (max-width: 520px) {
+  .result-actions:has(#watch-replay:not([hidden])) { grid-template-columns: 1fr 1fr; }
+  .result-actions:has(#watch-replay:not([hidden])) #retry-race { grid-column: 1 / -1; }
+}
+[data-screen="replay"] .topbar { display: none; }
+#replay-screen {
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: max(12px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  font-size: 13px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  color: var(--white);
+}
+#replay-badge, #replay-bar, #replay-notice:not(:empty) {
+  background: #102e28ed;
+  border: 1px solid #ffffff40;
+  border-radius: 9px;
+  box-shadow: 0 4px 18px #102e2838;
+}
+#replay-screen button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5px;
+  background: #ffffff16;
+}
+#replay-screen :focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+#replay-screen button:hover { background: #ffffff30; }
+#replay-badge, .replay-timeline, .replay-tools { display: flex; align-items: center; gap: 8px; }
+#replay-badge { padding: 5px; text-align: center; }
+#replay-badge button { font-size: 24px; }
+#replay-badge strong { display: block; letter-spacing: 1px; font-size: 15px; }
+#replay-info { display: block; color: var(--mint); min-width: 140px; font-size: 12px; }
+#replay-bar { width: min(100%, 590px); padding: 10px; overflow: auto; }
+#replay-play { width: 80px; }
+#replay-seek { height: 44px; min-width: 0; flex: 1; accent-color: var(--lime); cursor: pointer; touch-action: none; }
+.replay-tools { margin-top: 8px; flex-wrap: wrap; }
+.replay-tools button { flex: 1 0 auto; }
+#replay-screen :is(#replay-play, #replay-photo) { background: var(--lime); color: var(--ink); }
+#replay-screen :is(#replay-play, #replay-photo):hover { background: var(--white); }
+#replay-screen #replay-restore { position: absolute; inset: 0; background: transparent; outline-offset: -3px; }
+#replay-notice { position: absolute; top: 32%; pointer-events: none; }
+#replay-notice:not(:empty) { padding: 10px 16px; }
+@media (max-width: 510px) {
+  #replay-screen { font-size: 12px; }
+  #replay-screen button { padding-inline: 6px; }
+  #replay-play { width: 62px; }
+  #replay-camera { flex-basis: 35%; }
+  #replay-photo, #replay-exit { flex-basis: 42%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #replay-screen button:active { transform: none; }
+}

@@ -1,3 +1,6 @@
+import { computeReplayCamera, type ReplayCameraMode } from './replayCamera';
+import { CAMERA_FOLLOW_RATE, TELEPORT_DISTANCE, chaseCameraFloor, chaseCameraY, lookTargetY } from './chaseCamera';
+export * from './chaseCamera';
 import * as THREE from 'three';
 import { FIXED_DT, TRICK_ANIM_DURATION, getTrack, projectToTrack, rollAt, sampleTrack, surfaceHeightAt, windAt } from '../sim';
 import type { KartClass, KartState, Pose, RaceEvent, RaceState, Track, TrackId } from '../sim';
@@ -55,57 +58,6 @@ const themes: Readonly<Record<TrackId, CourseTheme>> = {
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const angleMix = (a: number, b: number, t: number) =>
   a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
-
-/** Chase camera lift above the kart. */
-export const CHASE_CAMERA_LIFT = 5.1;
-/** Minimum height of the chase camera over the kart's own road at the camera's XZ. */
-export const CHASE_ROAD_CLEARANCE = 1.5;
-/** Camera and look-target follow rate (1/s). */
-export const CAMERA_FOLLOW_RATE = 7;
-/** Height of the look target above the kart. */
-export const LOOK_TARGET_LIFT = 1.35;
-/** A rendered kart moving farther than this between frames was teleported (respawn), not driven. */
-export const TELEPORT_DISTANCE = 15;
-
-/**
- * Height of the road under (x, z) near `hintDistance`. The projection is windowed around that
- * station; beyond the window its global search is level-hinted by the road height there (never an
- * airborne kart's height), so a crossing road above or below the camera is ignored.
- */
-export function ownRoadHeightAt(track: Track, x: number, z: number, hintDistance: number): number {
-  const p = projectToTrack(track, x, z, hintDistance, sampleTrack(track, hintDistance).y);
-  if (rollAt(track, p.distance) === 0) return p.height;
-  const half = widthAt(track, p.distance).wallHalfWidth;
-  return surfaceHeightAt(track, p.distance, Math.max(-half, Math.min(half, p.offset)));
-}
-
-/**
- * Chase camera height at (x, z): the fixed lift above the kart, raised only when the road behind
- * (a crest or plunge) would come within CHASE_ROAD_CLEARANCE of the camera. Elsewhere it is
- * exactly kartY + CHASE_CAMERA_LIFT, so ordinary courses render unchanged.
- */
-export function chaseCameraY(track: Track, x: number, z: number, kartY: number, kartDistance: number): number {
-  return Math.max(kartY + CHASE_CAMERA_LIFT, ownRoadHeightAt(track, x, z, kartDistance) + CHASE_ROAD_CLEARANCE);
-}
-
-/**
- * The smoothed camera trails the desired point, so the clearance is enforced again at its final
- * XZ. `hintDistance` is the camera's own station (the kart's, less the trail along the track).
- * Returns `y` itself whenever it already clears the road, which every legacy course does.
- */
-export function chaseCameraFloor(track: Track, x: number, y: number, z: number, hintDistance: number): number {
-  return Math.max(y, ownRoadHeightAt(track, x, z, hintDistance) + CHASE_ROAD_CLEARANCE);
-}
-
-/**
- * Look-target height. On a physics (M11) course an airborne kart's target rides half the jump arc
- * above the road under it, so a 6 m jump bobs the view by 3 m; the arc is zero at take-off and
- * landing, so there is no step. Otherwise (grounded, or any legacy course) it is exactly
- * kartY + LOOK_TARGET_LIFT, as before.
- */
-export function lookTargetY(track: Track, kartY: number, roadY: number, airborne: boolean): number {
-  return (airborne && track.def.physics !== undefined ? (kartY + roadY) / 2 : kartY) + LOOK_TARGET_LIFT;
-}
 
 /** Karts respawned on this state's tick (callers that ran several ticks pass their own union to update()). */
 export function respawnedKarts(events: readonly RaceEvent[]): Set<number> {
@@ -194,6 +146,7 @@ export class GameRenderer {
   private elapsed = 0;
   private cameraReady = false;
   private lastMode = '';
+  private lastFocusId?: number;
   private readonly speedLines: SpeedLines;
   /** Kept so prefers-reduced-motion changes mid-race are followed; the listener is removed in dispose(). */
   private readonly motionQuery: MediaQueryList | undefined = window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -443,7 +396,10 @@ export class GameRenderer {
    * An event array alone may also be supplied as the sixth argument.
    */
   update(state: RaceState, previous: RenderSnapshot, alpha: number, dt: number, mode: 'title' | 'lobby' | 'race' | 'results',
-    respawnedOrEvents?: ReadonlySet<number> | readonly RaceEvent[], frameEvents: readonly RaceEvent[] = []): void {
+    respawnedOrEvents?: ReadonlySet<number> | readonly RaceEvent[], frameEvents: readonly RaceEvent[] = [],
+    replay?: { mode: ReplayCameraMode; focusKartId: number; cut?: boolean }): void {
+    const focusId = replay?.focusKartId ?? this.localKartId;
+    const player = state.karts.find(kart => kart.id === focusId);
     const explicitCuts = respawnedOrEvents && 'has' in respawnedOrEvents;
     const events = explicitCuts ? frameEvents : respawnedOrEvents ?? frameEvents;
     const respawned = explicitCuts ? respawnedOrEvents : respawnedKarts(events.length ? events : state.events);
@@ -454,13 +410,26 @@ export class GameRenderer {
     this.course.update(state.time, this.reducedMotion, this.elapsed);
     this.wind.count = 0;
     this.plasma.clear();
-    const modeChanged = mode !== this.lastMode;
-    if (modeChanged) { this.cameraReady = false; this.lastMode = mode; }
+    const view = replay ? `replay-${replay.mode}-${focusId}` : mode;
+    const modeChanged = view !== this.lastMode || replay?.cut;
+    if (modeChanged) { this.cameraReady = false; this.lastMode = view; }
+    const focusChanged = focusId !== this.lastFocusId;
+    this.lastFocusId = focusId;
+    if (replay?.cut) {
+      // A seek must not leave particles, skid marks or a half-respawned box at the new time.
+      this.itemBurst.clear();
+      this.dust = createDustState(state.tick);
+      state.boxes.forEach((box, i) => {
+        this.boxAnims[i] = box.respawnTime > 0 ? { scale: 0, grow: 0 } : createBoxAnim();
+      });
+    }
     const driving = mode === 'race' && state.phase === 'racing';
-    if (!driving || this.reducedMotion || respawned.has(this.localKartId)) {
+    if (replay?.cut || focusChanged) this.superBoost = false;
+    if (replay?.cut || focusChanged || !driving || this.reducedMotion || respawned.has(focusId)) {
       this.trauma = this.impact = 0;
       this.lightning = false;
     }
+    let focusPitch = 0;
     for (const kart of state.karts) {
       const visual = this.ensureKartVisual(kart.id, kart.color, kart.kartClass ?? 'balanced');
       visual.root.visible = true;
@@ -472,7 +441,9 @@ export class GameRenderer {
       const p = sampleTrack(this.track, kart.trackDistance);
       const next = sampleTrack(this.track, kart.trackDistance + 1);
       const slope = (next.y - p.y) * Math.cos(kart.heading - Math.atan2(p.tx, p.tz));
-      visual.body.rotation.x = -Math.atan(slope) + trickPitchAngle(kart.trickAnimTime, TRICK_ANIM_DURATION, this.reducedMotion);
+      const pitch = Math.atan(slope);
+      if (replay && kart.id === focusId) focusPitch = pitch;
+      visual.body.rotation.x = -pitch + trickPitchAngle(kart.trickAnimTime, TRICK_ANIM_DURATION, this.reducedMotion);
       visual.body.rotation.z = -kart.steer * Math.min(kart.speed / 32, 1) * 0.075;
       visual.body.position.y = kart.hopTime > 0 ? Math.sin(Math.min(1, kart.hopTime / 0.35) * Math.PI) * 0.48 : 0;
       if (kart.spinTime > 0) visual.body.rotation.y = kart.spinTime * 14;
@@ -482,10 +453,10 @@ export class GameRenderer {
       for (const index of FRONT_WHEEL_INDICES) visual.wheels[index]!.rotation.y = wheelYaw;
       const sinceHit = hitElapsed(visual.hit, kart.spinTime, fell, this.elapsed);
       visual.sparks.update(driving && !fell ? kart.driftTime : 0, kart.speed, this.elapsed, sinceHit, this.reducedMotion);
-      if (driving && !fell && !this.reducedMotion) {
+      if (driving && !fell && !this.reducedMotion && !replay?.cut) {
         if (visual.airTime > 0.18 && kart.airTime === 0) {
           this.itemBurst.spawn('landing', kart.x, kart.y + 0.13, kart.z);
-          if (kart.id === this.localKartId && visual.airTime > 0.25) this.kick('landing');
+          if (kart.id === focusId && visual.airTime > 0.25) this.kick('landing');
         }
         if (kart.trickAnimTime > visual.trickTime) this.itemBurst.spawn('trick', kart.x, kart.y + 0.8, kart.z);
       }
@@ -497,7 +468,7 @@ export class GameRenderer {
       this.plasma.add(visual.effects);
       if (driving) this.wind.submit(visual.root, kart.slipstreamTime, this.elapsed, this.reducedMotion);
       // Hold the light briefly so frames between simulation ticks don't flicker.
-      if (fell || state.phase !== 'racing') visual.brakeUntil = -Infinity;
+      if (fell || replay?.cut || state.phase !== 'racing') visual.brakeUntil = -Infinity;
       else if (visual.speed - kart.speed > 0.15) visual.brakeUntil = this.elapsed + 0.12;
       visual.speed = kart.speed;
       updateKartModelMotion(visual, { steer: kart.steer, speed: kart.speed,
@@ -505,7 +476,7 @@ export class GameRenderer {
         boosting: effectsKart.boostTime > 0 || effectsKart.effects.autoTime > 0, reducedMotion: this.reducedMotion });
     }
     if (mode === 'race') {
-      this.spawnItemBursts(state, events);
+      this.spawnItemBursts(state, events, player);
     } else if (modeChanged) {
       this.itemBurst.clear();
     }
@@ -576,10 +547,18 @@ export class GameRenderer {
       this.scene.remove(mesh);
       this.entities.delete(id);
     }
-    const player = state.karts.find((kart) => kart.id === this.localKartId);
-    const playerVisual = player ? this.kartVisuals[this.localKartId] : undefined;
+    const playerVisual = player ? this.kartVisuals[focusId] : undefined;
     let chaseStation: number | null = null;
-    if (mode === 'title' && playerVisual) {
+    let replayFov: number | undefined;
+    if (replay && replay.mode !== 'chase' && player && playerVisual) {
+      const { position, rotation } = playerVisual.root;
+      const roadY = surfaceHeightAt(this.track, player.trackDistance, player.lateralOffset);
+      const shot = computeReplayCamera(replay.mode, this.track, position, rotation.y,
+        focusPitch, player.trackDistance, roadY);
+      this.desiredCamera.copy(shot.position);
+      this.desiredTarget.copy(shot.target);
+      replayFov = shot.fov;
+    } else if (mode === 'title' && playerVisual) {
       // Keep the selected model clear of the title controls, not at the back of the wide lobby shot.
       const p = playerVisual.root.position;
       const heading = playerVisual.root.rotation.y + (this.reducedMotion ? 0 : Math.sin(this.elapsed * 0.45) * 0.15);
@@ -596,7 +575,7 @@ export class GameRenderer {
       const playerPosition = playerVisual.root.position;
       // A respawn cuts the camera too. A rendered jump beyond any frame's travel also cuts (backstop
       // for a caller that lost the event), instead of sweeping across the gap.
-      if (respawned.has(this.localKartId) || playerPosition.distanceTo(this.lastPlayerPosition) > TELEPORT_DISTANCE) {
+      if (respawned.has(focusId) || playerPosition.distanceTo(this.lastPlayerPosition) > TELEPORT_DISTANCE) {
         this.cameraReady = false;
       }
       this.lastPlayerPosition.copy(playerPosition);
@@ -620,8 +599,9 @@ export class GameRenderer {
         lookTargetY(this.track, playerPosition.y, roadY, player.airTime > 0), playerPosition.z + Math.cos(heading) * 6 + this.lookAhead.z);
       chaseStation = player.trackDistance;
     }
-    const follow = this.cameraReady ? 1 - Math.exp(-dt * CAMERA_FOLLOW_RATE) : 1;
-    this.camera.position.lerp(this.desiredCamera, follow);
+    const follow = this.cameraReady && replayFov === undefined ? 1 - Math.exp(-dt * CAMERA_FOLLOW_RATE) : 1;
+    if (follow === 1) this.camera.position.copy(this.desiredCamera);
+    else this.camera.position.lerp(this.desiredCamera, follow);
     if (chaseStation !== null && playerVisual) {
       // The camera trails along the kart's travel; facing against the track, it trails ahead.
       const kart = playerVisual.root.position, camera = this.camera.position;
@@ -631,13 +611,14 @@ export class GameRenderer {
       const alignment = Math.sin(heading) * here.tx + Math.cos(heading) * here.tz;
       camera.y = chaseCameraFloor(this.track, camera.x, camera.y, camera.z, chaseStation - along * alignment);
     }
-    this.cameraTarget.lerp(this.desiredTarget, follow);
+    if (follow === 1) this.cameraTarget.copy(this.desiredTarget);
+    else this.cameraTarget.lerp(this.desiredTarget, follow);
     this.camera.lookAt(this.cameraTarget);
     this.cameraReady = true;
     const kicking = chaseStation !== null && player;
-    const fov = kicking
-      ? boostFov(this.camera.fov, { boostTime: player.boostTime, phase: state.phase, reducedMotion: this.reducedMotion }, dt)
-      : BASE_FOV;
+    const fov = replayFov ?? (kicking
+      ? boostFov(replay && modeChanged ? BASE_FOV : this.camera.fov, { boostTime: player.boostTime, phase: state.phase, reducedMotion: this.reducedMotion }, dt)
+      : BASE_FOV);
     if (fov !== this.camera.fov) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     const boost = !!(driving && player && player.boostTime > 0);
     if (!boost) this.superBoost = false;
@@ -653,7 +634,7 @@ export class GameRenderer {
       this.camera.rotateZ(shake.roll);
     }
     this.updateDust(state, respawned);
-    const opacity = kicking && driving ? slipstreamLineOpacity(
+    const opacity = !replay && kicking && driving ? slipstreamLineOpacity(
       speedLineOpacity(player.speed, auto ? 1 : player.boostTime, this.reducedMotion), player.slipstreamTime, this.reducedMotion) : 0;
     this.speedLines.update(opacity, auto ? 'auto' : boost ? 'boost' : player && player.slipstreamTime > 0 ? 'slipstream' : 'normal', dt);
     this.course.sky.position.copy(this.camera.position);
@@ -700,6 +681,18 @@ export class GameRenderer {
     this.dustWarmed = true;
   }
 
+  capturePhoto(renderFn?: () => void): string | null {
+    try {
+      // Read synchronously before the browser discards the drawing buffer.
+      if (renderFn) renderFn();
+      else this.post.render(0, 0, this.impact, this.reducedMotion);
+      const png = this.renderer.domElement.toDataURL('image/png');
+      return png.startsWith('data:image/png') ? png : null;
+    } catch {
+      return null;
+    }
+  }
+
   private kick(kind: Impulse, distance = 0) {
     if (this.reducedMotion) return;
     this.trauma = addTrauma(this.trauma, kind, distance);
@@ -709,8 +702,7 @@ export class GameRenderer {
     }
   }
 
-  private spawnItemBursts(state: RaceState, events: readonly RaceEvent[]): void {
-    const player = state.karts[this.localKartId];
+  private spawnItemBursts(state: RaceState, events: readonly RaceEvent[], player: KartState | undefined): void {
     for (const event of events) {
       if (event.type === 'storm') {
         this.kick('storm');
