@@ -110,6 +110,14 @@ describe('Controls steering direction (input -> sample -> sim)', () => {
     return { connected: true, axes: [axis, 0], buttons };
   }
 
+  it.each(['keyboard', 'gamepad', 'touch'])('keeps %s rightward steering right on the reflected canvas', device => {
+    controls.mirrored = true;
+    if (device === 'keyboard') fire(win, 'keydown', { code: 'ArrowRight' });
+    if (device === 'gamepad') gamepads = [pad(1)];
+    if (device === 'touch') touch(190);
+    expect(-screenRightFromControls()).toBeGreaterThan(RIGHT);
+  });
+
   it('gamepad stick right / D-pad right turns right on screen', () => {
     gamepads = [pad(1)];
     expect(screenRightFromControls()).toBeGreaterThan(RIGHT);

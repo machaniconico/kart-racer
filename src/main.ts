@@ -35,7 +35,9 @@ import { GameUI, formatPreciseTime } from './ui/GameUI';
 import type { PlayMode } from './ui/GameUI';
 import { GrandPrixUI } from './ui/GrandPrixUI';
 import { LobbyUI } from './ui/LobbyUI';
-import { loadSpeedClass, loadMirrored, saveSpeedClass, saveMirrored, loadAutoAccelerate, loadBest, loadCpuLevel, loadCupTrophies, loadKartClass, loadMuted, loadSensitivity, loadSteerAssist, saveAutoAccelerate, saveBest, saveCpuLevel, saveCupTrophy, saveKartClass, saveMuted, saveSensitivity, saveSteerAssist } from './storage';
+import { DEFAULT_KART_CUSTOM } from './render/kartCustom';
+import { GarageUI } from './ui/GarageUI';
+import { loadKartCustom, saveKartCustom, loadSpeedClass, loadMirrored, saveSpeedClass, saveMirrored, loadAutoAccelerate, loadBest, loadCpuLevel, loadCupTrophies, loadKartClass, loadMuted, loadSensitivity, loadSteerAssist, saveAutoAccelerate, saveBest, saveCpuLevel, saveCupTrophy, saveKartClass, saveMuted, saveSensitivity, saveSteerAssist } from './storage';
 
 const root = document.querySelector<HTMLDivElement>('#app')!;
 const ui = new GameUI(root, 0);
@@ -95,6 +97,7 @@ let playMode: PlayMode = 'race';
 let cpuLevel: CpuLevel = loadCpuLevel();
 ui.setCpuLevel(cpuLevel);
 let cupId: string = CUPS[0].id;
+let kartCustom = loadKartCustom();
 let kartClass: KartClass = loadKartClass();
 ui.setKartClass(kartClass);
 const selection = { speedClass: loadSpeedClass(), mirrored: loadMirrored() };
@@ -148,11 +151,12 @@ function seed(): number {
 
 /** Slot 0 (the player) carries the selected kart class; balanced keeps the legacy default roster untouched. */
 function playerRacers(selected: KartClass = kartClass): RacerSpec[] | undefined {
-  return selected === 'balanced' ? undefined : [{ name: 'YOU', color: 0xffbf38, human: true, kartClass: selected }];
+  if (selected === 'balanced' && kartCustom.color === DEFAULT_KART_CUSTOM.color) return undefined;
+  return [{ name: 'YOU', color: kartCustom.color, human: true, kartClass: selected }];
 }
 
 function setKartClass(next: string): void {
-  if (screen !== 'title' || fatal || !isKartClass(next)) return;
+  if ((screen !== 'title' && screen !== 'garage') || fatal || !isKartClass(next)) return;
   kartClass = next;
   state.karts[0]!.kartClass = next;
   saveKartClass(next);
@@ -191,7 +195,7 @@ const soloSources: InputSource[] = state.karts.map((kart) => kart.id === 0 ? con
 let inputSources = soloSources;
 let previous = captureRenderSnapshot(state);
 let rendererBuilds = 0;
-let screen: 'title' | 'lobby' | 'race' | 'results' | 'standings' | 'replay' = 'title';
+let screen: 'title' | 'garage' | 'lobby' | 'race' | 'results' | 'standings' | 'replay' = 'title';
 let paused = false;
 let accumulator = 0;
 let lastTime = performance.now();
@@ -241,10 +245,13 @@ let leaving = false;
 let guestAlpha = 1;
 /** Defers lobby rebuilds and gates drawing on the GPU so net polling continues (C-010, M6-07). */
 const rendererRebuild = new RendererRebuild();
+let garage: GarageUI | null = null;
 let replay: ReplayUI | null = null;
 
 function fail(message: string): void {
   fatal = true;
+  garage?.destroy();
+  garage = null;
   replay?.destroy();
   replay = null;
   controls.setEnabled(false);
@@ -253,7 +260,7 @@ function fail(message: string): void {
 }
 
 try {
-  renderer = new GameRenderer(ui.canvas, state, 0);
+  renderer = new GameRenderer(ui.canvas, state, 0, { custom: kartCustom });
 } catch (error) {
   console.error('The 3D renderer could not start.', error);
   fail('3D 表示を開始できませんでした。WebGL に対応したブラウザで、ハードウェアアクセラレーションを有効にして再読み込みしてください。');
@@ -300,7 +307,6 @@ function start(): void {
     ghostPrevious = ghost && captureRenderSnapshot(ghost.state);
     inputSources = [controls];
     launch(next);
-    renderer?.setRoster(next.karts);
     renderer?.setGhost(ghost !== null);
   } else {
     gp = null;
@@ -369,7 +375,7 @@ function launch(next: RaceState, ko: KnockoutState | null = null): void {
     if (mode !== 'solo') console.warn(`Renderer rebuilt at race start (${renderer.getTrackId()} -> ${state.trackId}); the lobby did not prepare it.`);
     recreateRenderer(localId);
   }
-  if (mode !== 'solo') renderer?.setRoster(next.karts);
+  renderer?.setRoster(next.karts, mode === 'solo' ? kartCustom : undefined);
   // Online rooms may switch item boxes off; solo modes always keep the item HUD (time attack hides it itself).
   ui.setItems(mode === 'solo' || ((host ?? guest)?.settings.items ?? true));
   leaving = false;
@@ -446,7 +452,7 @@ function title(): void {
   state = createTitleDemo(titleTrack());
   previous = captureRenderSnapshot(state);
   if (renderer && !fatal && renderer.getTrackId() !== state.trackId) recreateRenderer(localId);
-  else if (wasOnline || previousKarts !== state.karts.length) renderer?.setRoster(state.karts);
+  else if (wasOnline || previousKarts !== state.karts.length) renderer?.setRoster(state.karts, kartCustom);
   controls.setEnabled(false);
   audio.suspend();
   ui.setPaused(false);
@@ -614,7 +620,7 @@ function recreateRenderer(id: number): void {
   const old = renderer;
   let next: GameRenderer | undefined;
   try {
-    next = new GameRenderer(ui.canvas, state, id, { webgl: old.renderer });
+    next = new GameRenderer(ui.canvas, state, id, { webgl: old.renderer, custom: mode === 'solo' ? kartCustom : undefined });
     // Draw once now so any remaining shader compilation happens inside this one main-thread stall.
     next.update(state, captureRenderSnapshot(state), 1, 0, rendererScreen());
     // The current GameRenderer always owns the WebGLRenderer, so HMR/page-exit dispose() frees it.
@@ -650,7 +656,7 @@ function recreateRenderer(id: number): void {
 }
 
 /** GameRenderer has no standings view; it keeps the results camera there. */
-function rendererScreen(): 'title' | 'lobby' | 'race' | 'results' {
+function rendererScreen(): 'title' | 'garage' | 'lobby' | 'race' | 'results' {
   return screen === 'standings' ? 'results' : screen === 'replay' ? 'race' : screen;
 }
 
@@ -1069,6 +1075,27 @@ bind('share-ghost', async () => {
   }
 });
 
+function closeGarage(): void {
+  garage?.destroy();
+  garage = null;
+  screen = 'title';
+  ui.show('title');
+}
+
+bind('open-garage', () => {
+  if (screen !== 'title' || fatal) return;
+  cancelOnline();
+  screen = 'garage';
+  ui.show('garage');
+  garage = new GarageUI(root, kartCustom, kartClass, (custom, selected) => {
+    if (selected !== kartClass) setKartClass(selected);
+    kartCustom = custom;
+    state.karts[0].color = custom.color;
+    saveKartCustom(custom);
+    renderer?.setRoster(state.karts, custom);
+  }, closeGarage);
+});
+
 bind('start-race', start);
 // Grand Prix: the results' primary action leads to the standings instead of a retry.
 bind('retry-race', () => { if (mode === 'host') rematch(); else if (mode === 'solo') { if (gp) showStandings(); else start(); } });
@@ -1118,6 +1145,7 @@ for (const id of ['sens-title', 'sens-pause']) {
 }
 
 window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && garage) { event.preventDefault(); closeGarage(); }
   if (event.code === 'Escape' && screen === 'race') { event.preventDefault(); pause(!(paused || leaving)); }
 });
 // Online play must keep running; the host only clamps the accumulator on return.
@@ -1136,6 +1164,8 @@ function handleGamepadMenu(): void {
   if (fatal) return;
   if (screen === 'title') {
     if (menu.pause) start();
+  } else if (screen === 'garage') {
+    if (menu.cancel) closeGarage();
   } else if (screen === 'race') {
     if (menu.pause) pause(!(paused || leaving));
     else if ((paused || leaving) && (menu.confirm || menu.cancel)) pause(false);
@@ -1383,6 +1413,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KART_DEBUG === '1') {
 if (import.meta.hot) import.meta.hot.dispose(() => {
   disposed = true;
   clearTimeout(dailyTimer);
+  garage?.destroy();
   replay?.destroy();
   cancelAnimationFrame(frameId);
   host?.close();

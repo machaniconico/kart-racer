@@ -46,3 +46,17 @@ it('caps recording at the ghost limit', () => {
   for (let i = 0; i <= MAX_GHOST_TICKS; i++) recorder.push(NEUTRAL_INPUT);
   expect(recorder.finish().frames).toHaveLength(MAX_GHOST_TICKS);
 });
+
+it('seeks a mirrored 200cc replay without flipping recorded simulation inputs twice', () => {
+  const settings = { ...options, speedClass: '200cc', mirrored: true, karts: 1 } as const;
+  const live = createRace(settings.seed, settings);
+  const recorder = new ReplayRecorder(settings);
+  for (let i = 0; i < 700; i++) stepRace(live, [recorder.push(getAIInput(live, 0))]);
+  const data = recorder.finish();
+  expect(data.mirrored).toBe(true);
+  const player = new ReplayPlayer(data);
+  player.seek(700);
+  player.seek(10);
+  player.seek(700);
+  expect(player.state).toStrictEqual(live);
+});

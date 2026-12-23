@@ -23,7 +23,7 @@ import './finish.css';
 import { detectRearThreat, rearThreatLabel, REAR_WARN_FLASH } from './rearThreat';
 import { bannerForEvents, formatTaDelta, taDeltaTone } from './taDelta';
 
-type Screen = 'title' | 'lobby' | 'race' | 'results' | 'standings' | 'replay';
+type Screen = 'garage' | 'title' | 'lobby' | 'race' | 'results' | 'standings' | 'replay';
 export type PlayMode = 'race' | 'gp' | 'timeattack' | 'knockout';
 type Mode = 'solo' | 'host' | 'guest';
 
@@ -176,6 +176,7 @@ export class GameUI {
             </div>
             <button type="button" id="start-daily" aria-describedby="daily-course">挑戦する</button>
           </section>
+          <button id="open-garage" type="button" class="utility-button">ガレージ</button>
           <fieldset id="kart-class-select" class="kart-class-select"><legend>KART</legend><div class="kart-class-options">${kartClassOptions}</div><div id="kart-class-bars" class="kart-class-bars" data-kart-class="balanced" aria-label="カート性能">${kartClassBarsHtml('balanced')}</div></fieldset>
           <fieldset id="race-variant" class="kart-class-select">
             <legend>ソロ設定</legend>
@@ -335,6 +336,7 @@ export class GameUI {
 
   show(screen: Screen): void {
     const returningFromReplay = this.screen === 'replay';
+    const returningFromGarage = this.screen === 'garage';
     this.screenFlash?.cancel();
     this.screenFlash = undefined;
     if (screen !== 'race') updateInkOverlay(0);
@@ -367,7 +369,7 @@ export class GameUI {
       requestAnimationFrame(() => {
         if (this.screen === screen && !this.paused && this.get('error-dialog').hidden) {
           const retry = this.get('retry-race').hidden ? 'back-title' : 'retry-race';
-          this.get(screen === 'title' ? 'start-race' : returningFromReplay ? 'watch-replay' : retry).focus({ preventScroll: true });
+          this.get(screen === 'title' ? (returningFromGarage ? 'open-garage' : 'start-race') : returningFromReplay ? 'watch-replay' : retry).focus({ preventScroll: true });
         }
       });
     }

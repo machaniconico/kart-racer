@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  loadSpeedClass, loadMirrored, saveSpeedClass, saveMirrored,
   loadAutoAccelerate, loadBest, loadCpuLevel, loadCupTrophies, loadKartClass, loadSensitivity, loadSteerAssist,
   saveAutoAccelerate, saveBest, saveCpuLevel, saveCupTrophy, saveKartClass, saveSensitivity, saveSteerAssist,
 } from './storage';
@@ -420,4 +421,28 @@ describe('storage kart class', () => {
     expect(loadKartClass()).toBe('balanced');
     expect(() => saveKartClass('accel')).not.toThrow();
   });
+});
+
+it('persists solo settings and ignores corrupt values', () => {
+  store.set('pocket-circuit.speed-class.v1', '300cc');
+  store.set('pocket-circuit.mirrored.v1', '1');
+  expect(loadSpeedClass()).toBe('150cc');
+  expect(loadMirrored()).toBe(false);
+  saveSpeedClass('200cc');
+  saveMirrored(true);
+  expect(loadSpeedClass()).toBe('200cc');
+  expect(loadMirrored()).toBe(true);
+});
+
+it('isolates solo records by variant, layout and lap count without migrating legacy data', () => {
+  store.set(V1, '60');
+  const variants = [{ mirrored: true }, { speedClass: '200cc' }, { speedClass: '200cc', mirrored: true }] as const;
+  variants.forEach((variant, i) => saveBest('meadow', 40 + i, 2, 1, variant));
+  expect([...store.keys()]).toEqual([V1, 'pocket-circuit.best-variant.v1']);
+  variants.forEach((variant, i) => {
+    expect(loadBest('meadow', 2, 1, variant)).toBe(40 + i);
+    expect(loadBest('meadow', 1, 1, variant)).toBeNull();
+    expect(loadBest('meadow', 2, 2, variant)).toBeNull();
+  });
+  expect(loadBest('meadow', 1, 3, { speedClass: '150cc', mirrored: false })).toBe(60);
 });

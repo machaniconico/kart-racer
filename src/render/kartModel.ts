@@ -1,3 +1,4 @@
+import { DEFAULT_KART_CUSTOM } from './kartCustom';
 import * as THREE from 'three';
 import { bake, tint } from './geometryBatch';
 import { isKartClass, type KartClass } from '../sim/kartClasses';
@@ -17,6 +18,7 @@ interface KartModelOptions {
   color: number;
   kartClass?: KartClass;
   number?: number;
+  rimColor?: number;
   compact?: boolean;
 }
 
@@ -82,7 +84,7 @@ function liveryTexture(number: number | undefined): THREE.CanvasTexture | null {
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   const raceNumber = typeof number === 'number' && Number.isFinite(number)
-    ? THREE.MathUtils.clamp(Math.trunc(number), 1, 8) : 1;
+    ? THREE.MathUtils.clamp(Math.trunc(number), 1, 99) : 1;
 
   // Neutral base leaves paint.color available for live team recoloring.
   ctx.fillStyle = '#ffffff';
@@ -98,7 +100,7 @@ function liveryTexture(number: number | undefined): THREE.CanvasTexture | null {
   ctx.lineWidth = 6;
   ctx.strokeRect(166, 180, 180, 148);
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 126px sans-serif';
+  ctx.font = raceNumber >= 10 ? 'bold 108px sans-serif' : 'bold 126px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(String(raceNumber), 256, 262);
@@ -165,7 +167,7 @@ function noseUV(geometry: THREE.BufferGeometry, tip: number, withLivery: boolean
 }
 
 function makeWheel(x: number, z: number, radius: number, width: number, rubber: THREE.MeshStandardMaterial,
-  rim: THREE.MeshStandardMaterial, compact: boolean): THREE.Mesh {
+  rim: THREE.MeshStandardMaterial, rimColor: number, compact: boolean): THREE.Mesh {
   const tire = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, compact ? 12 : 22), rubber);
   if (rubber.map) {
     const { uv, normal } = tire.geometry.attributes;
@@ -185,7 +187,7 @@ function makeWheel(x: number, z: number, radius: number, width: number, rubber: 
     // Flat outward-facing details replace the two capped cylinders in the AI batch.
     const details = [
       tint(new THREE.RingGeometry(r * 0.82, r, 12), 0xbfcad4),
-      tint(new THREE.RingGeometry(r * 0.74, r * 0.82, 12), 0xfdb75a),
+      tint(new THREE.RingGeometry(r * 0.74, r * 0.82, 12), rimColor),
       tint(new THREE.CircleGeometry(r * 0.25, 8).translate(0, 0, 0.006), 0xa6bbcd),
     ];
     for (let i = 0; i < 5; i++) {
@@ -205,7 +207,7 @@ function makeWheel(x: number, z: number, radius: number, width: number, rubber: 
   const details = [
     tint(new THREE.CylinderGeometry(r, r, 0.024, 22).translate(0, face, 0), 0x272b33),
     tint(new THREE.TorusGeometry(r * 0.91, 0.025, 8, 24).rotateX(Math.PI / 2).translate(0, face + sign * 0.024, 0), 0xbfcad4),
-    tint(new THREE.TorusGeometry(r * 0.74, 0.014, 6, 24).rotateX(Math.PI / 2).translate(0, face + sign * 0.021, 0), 0xfdb75a),
+    tint(new THREE.TorusGeometry(r * 0.74, 0.014, 6, 24).rotateX(Math.PI / 2).translate(0, face + sign * 0.021, 0), rimColor),
     tint(new THREE.CylinderGeometry(r * 0.25, r * 0.25, 0.096, 16).translate(0, face + sign * 0.028, 0), 0xa6bbcd),
   ];
   for (let i = 0; i < 5; i++) {
@@ -256,7 +258,7 @@ function addDriver(body: THREE.Group, color: number, dark: THREE.BufferGeometry[
   return { driverHead, steeringWheel };
 }
 
-export function buildKartModel({ color, kartClass, number, compact = false }: KartModelOptions): KartModelParts {
+export function buildKartModel({ color, kartClass, number, rimColor = DEFAULT_KART_CUSTOM.rimColor, compact = false }: KartModelOptions): KartModelParts {
   const { shell, plate, strut } = primitives(compact);
   const kind = isKartClass(kartClass) ? kartClass : 'balanced';
   const p = PROFILES[kind];
@@ -350,7 +352,7 @@ export function buildKartModel({ color, kartClass, number, compact = false }: Ka
 
   const wheels: THREE.Mesh[] = [];
   for (const x of [-1.02, 1.02]) for (const z of [-0.95, 0.94]) {
-    const wheel = makeWheel(x, z, z < 0 ? p.rear : 0.42, z < 0 ? p.rearWidth : 0.35, rubber, rim, compact);
+    const wheel = makeWheel(x, z, z < 0 ? p.rear : 0.42, z < 0 ? p.rearWidth : 0.35, rubber, rim, rimColor, compact);
     body.add(wheel);
     wheels.push(wheel);
   }

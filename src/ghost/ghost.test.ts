@@ -266,6 +266,20 @@ describe('ghost kartClass reproduction', () => {
     expect(player.finishTime).toBe(sim.karts[0]!.finishTime);
   });
 
+  it('isolates mirrored 200cc ghosts and lap times from legacy and non-mirrored runs', () => {
+    const variant = { speedClass: '200cc', mirrored: true } as const;
+    const record = { ...fixture(), ...variant };
+    saveGhost(record);
+    saveBestLap(record.trackId, record.layout, 30, variant);
+    expect(loadGhost(record.trackId, record.layout, 1)).toBeNull();
+    expect(loadBestLap(record.trackId, record.layout)).toBeNull();
+    expect(loadGhost(record.trackId, record.layout, 1, { speedClass: '200cc' })).toBeNull();
+    expect(loadBestLap(record.trackId, record.layout, variant)).toBe(30);
+    const saved = loadGhost(record.trackId, record.layout, 1, variant)!;
+    expect(saved).toEqual(record);
+    expect(new GhostPlayer(saved).state.speedClass).toBe('200cc');
+  });
+
   it('omits kartClass for balanced records', () => {
     const recorder = new GhostRecorder({ ...options, kartClass: 'balanced' });
     const state = createRace(options.seed, { trackId: options.trackId, laps: 1, karts: 1, itemBoxes: false });

@@ -160,3 +160,11 @@ describe('detectRearThreat', () => {
     expect(rearThreatLabel('seeker')).toMatch(/HOUND/);
   });
 });
+
+it('reflects an off-centre warning without changing urgency', () => {
+  const state = racing();
+  shot(state, 'bolt', 10, 3);
+  const normal = detectRearThreat(state, 0)!;
+  expect(normal.direction).toBe(' ←');
+  expect(detectRearThreat(state, 0, true)).toEqual({ ...normal, direction: ' →' });
+});

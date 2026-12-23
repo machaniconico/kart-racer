@@ -75,3 +75,54 @@ it('uses the focused kart for super boost and hit shake and clears them on a foc
     renderer.dispose();
   }
 });
+
+it('reflects the rendered frame at drawing-buffer resolution for mirrored photos', () => {
+  const { canvas, renderer } = setupReplayRenderer();
+  try {
+    canvas.width = 1280;
+    canvas.height = 720;
+    const ctx = { setTransform: vi.fn(), drawImage: vi.fn() };
+    const copy = { width: 0, height: 0, getContext: () => ctx, toDataURL: () => 'data:image/png;base64,AAAA' };
+    vi.stubGlobal('document', { createElement: () => copy });
+    expect(renderer.capturePhoto(undefined, true)).toBe(copy.toDataURL());
+    expect(copy).toMatchObject({ width: 1280, height: 720 });
+    expect(ctx.setTransform).toHaveBeenCalledWith(-1, 0, 0, 1, 1280, 0);
+    expect(ctx.drawImage).toHaveBeenCalledWith(canvas, 0, 0);
+  } finally {
+    renderer.dispose();
+  }
+});
+
+it('keeps custom livery across garage, race and replay and restores the stock roster', () => {
+  const { state, renderer } = setupReplayRenderer();
+  const snapshot = captureRenderSnapshot(state);
+  const custom = { color: 0x2f88ff, number: 99, rimColor: 0x4ceeff };
+  const kart = state.karts[0];
+  kart.color = custom.color;
+  try {
+    renderer.setRoster(state.karts, custom);
+    const [local, ...others] = renderer['kartVisuals'];
+    renderer.update(state, snapshot, 1, 0, 'garage');
+    expect(local).toMatchObject(custom);
+    expect(local.root.visible).toBe(true);
+    expect(others.every(v => !v.root.visible)).toBe(true);
+    expect(renderer['camera'].fov).toBe(40);
+    const first = renderer.getCameraPosition();
+    expect(Math.hypot(first.x - kart.x, first.z - kart.z)).toBeCloseTo(4.1);
+    expect(first.y - kart.y).toBeCloseTo(1.48);
+    renderer.update(state, snapshot, 1, 1, 'garage');
+    expect(renderer.getCameraPosition()).not.toEqual(first);
+    renderer['reducedMotion'] = true;
+    renderer.update(state, snapshot, 1, 1, 'garage');
+    expect(renderer.getCameraPosition()).toEqual(first);
+    renderer.update(state, snapshot, 1, 0, 'race');
+    expect(others.every(v => v.root.visible)).toBe(true);
+    renderer.update(state, snapshot, 1, 0, 'race', [], [], { mode: 'heli', focusKartId: 1 });
+    expect(renderer['kartVisuals'][0]).toBe(local);
+    renderer.setRoster(state.karts);
+    expect(renderer['kartVisuals'][0]).toMatchObject({ number: 1, rimColor: 0xfdb75a });
+    expect(local.root.parent).toBeNull();
+  } finally {
+    renderer.dispose();
+  }
+});

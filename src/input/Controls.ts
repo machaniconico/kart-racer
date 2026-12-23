@@ -80,7 +80,7 @@ export class Controls implements InputSource {
     });
     // touch-action handles Pointer Events; these also cover older WebKit gestures.
     this.listen(root, 'touchmove', ((event: TouchEvent) => {
-      const scrollable = event.target instanceof Element && event.target.closest('.results-content, .title-screen');
+      const scrollable = event.target instanceof Element && event.target.closest('.results-content, .title-screen, .garage-controls');
       if (event.cancelable && (!scrollable || event.touches.length !== 1)) event.preventDefault();
     }) as EventListener, { passive: false });
     for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {

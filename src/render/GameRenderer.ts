@@ -4,6 +4,7 @@ export * from './chaseCamera';
 import * as THREE from 'three';
 import { FIXED_DT, TRICK_ANIM_DURATION, getTrack, projectToTrack, rollAt, sampleTrack, surfaceHeightAt, windAt } from '../sim';
 import type { KartClass, KartState, Pose, RaceEvent, RaceState, Track, TrackId } from '../sim';
+import { DEFAULT_KART_CUSTOM, type KartCustomization } from './kartCustom';
 import { buildKartModel, updateKartModelMotion, type KartModelParts } from './kartModel';
 import { PostProcessPipeline } from './postProcess';
 import { DynamicLightPool } from './dynamicLights';
@@ -82,7 +83,7 @@ export const EVENT_BURSTS: Partial<Record<RaceEvent['type'], EventBurst>> = {
   aura_start: { kind: 'shield', color: 0xff5ce6 },
 };
 
-interface KartVisual extends KartModelParts {
+interface KartVisual extends KartModelParts, KartCustomization {
   kartClass: KartClass;
   sparks: DriftSparkSystem;
   airTime: number;
@@ -157,7 +158,7 @@ export class GameRenderer {
 
   /** Pass `options.webgl` to reuse a live WebGLRenderer, so a rebuild hits its compiled-program cache. */
   constructor(private readonly canvas: HTMLCanvasElement, initial: RaceState, private readonly localKartId: number,
-    options?: { webgl?: THREE.WebGLRenderer }) {
+    options?: { webgl?: THREE.WebGLRenderer; custom?: KartCustomization }) {
     this.track = getTrack(initial.trackId);
     const theme = themes[this.track.def.themeId];
     const mobile = window.matchMedia('(pointer: coarse)').matches;
@@ -184,7 +185,7 @@ export class GameRenderer {
     this.scene.add(this.course.group);
     const cull = courseVisibility(this.course.group, this.sun, theme.fog.far);
     this.scene.onBeforeRender = () => cull(this.camera);
-    this.setRoster(initial.karts);
+    this.setRoster(initial.karts, options?.custom);
     const cubeGeometry = new THREE.BoxGeometry(1.2, 1.2, 1.2);
     // Sized for the course, not this race: a time-attack race (no boxes) may build the renderer a later race reuses.
     const boxSlots = Math.max(initial.boxes.length, this.track.boxPoses.length);
@@ -259,10 +260,12 @@ export class GameRenderer {
     }
   }
 
-  /** Repaint karts by id (array index); missing karts are built, extra ones hidden. */
-  setRoster(karts: readonly { color: number; kartClass?: KartClass | undefined }[]): void {
+  /** Apply solo cosmetics only to the local slot. Online rosters restore slot numbers and stock rims. */
+  setRoster(karts: readonly { color: number; kartClass?: KartClass | undefined }[], custom?: KartCustomization): void {
     karts.forEach((kart, id) => {
-      this.ensureKartVisual(id, kart.color, kart.kartClass ?? 'balanced').paint.color.setHex(kart.color);
+      const local = id === this.localKartId ? custom : undefined;
+      this.ensureKartVisual(id, local?.color ?? kart.color, kart.kartClass ?? 'balanced',
+        local?.number ?? id + 1, local?.rimColor ?? DEFAULT_KART_CUSTOM.rimColor);
     });
     this.kartVisuals.forEach((visual, id) => { visual.root.visible = id < karts.length; });
   }
@@ -279,21 +282,23 @@ export class GameRenderer {
     this.post.resize(w, h);
   }
 
-  private buildKart(color: number, kartClass: KartClass, number: number): KartVisual {
-    const parts = buildKartModel({ color, kartClass, number, compact: number - 1 !== this.localKartId });
+  private buildKart(id: number, color: number, kartClass: KartClass, number: number, rimColor: number): KartVisual {
+    const parts = buildKartModel({ color, kartClass, number, rimColor, compact: id !== this.localKartId });
     const sparks = new DriftSparkSystem();
     parts.root.add(sparks);
     const effects = attachKartEffects(parts.root);
     parts.body.add(effects.flame);
     this.plasma.register(effects);
-    return { ...parts, kartClass, sparks, hit: createHitTracker(), effects,
+    return { ...parts, color, number, rimColor, kartClass, sparks, hit: createHitTracker(), effects,
       airTime: 0, trickTime: 0, speed: 0, brakeUntil: -Infinity };
   }
 
-  private ensureKartVisual(id: number, color: number, kartClass: KartClass): KartVisual {
+  private ensureKartVisual(id: number, color: number, kartClass: KartClass,
+    number = this.kartVisuals[id]?.number ?? id + 1,
+    rimColor = this.kartVisuals[id]?.rimColor ?? DEFAULT_KART_CUSTOM.rimColor): KartVisual {
     const old = this.kartVisuals[id];
-    if (old?.kartClass === kartClass) return old;
-    const visual = this.buildKart(color, kartClass, id + 1);
+    if (old?.kartClass === kartClass && old.color === color && old.number === number && old.rimColor === rimColor) return old;
+    const visual = this.buildKart(id, color, kartClass, number, rimColor);
     if (old) {
       old.root.removeFromParent();
       detachSharedItemMeshes(old.root);
@@ -301,6 +306,8 @@ export class GameRenderer {
       old.effects.flame.removeFromParent();
       old.effects.flame.material.dispose();
       old.effects.flameCore.material.dispose();
+      // The tread atlas is still in use by every other kart and its replacement.
+      for (const wheel of old.wheels) (wheel.material as THREE.MeshStandardMaterial).map = null;
       disposeObjectTree(old.root);
     }
     this.kartVisuals[id] = visual;
@@ -395,7 +402,7 @@ export class GameRenderer {
    * `events`: new one-shot events since the previous draw, never reused on interpolated frames.
    * An event array alone may also be supplied as the sixth argument.
    */
-  update(state: RaceState, previous: RenderSnapshot, alpha: number, dt: number, mode: 'title' | 'lobby' | 'race' | 'results',
+  update(state: RaceState, previous: RenderSnapshot, alpha: number, dt: number, mode: 'title' | 'garage' | 'lobby' | 'race' | 'results',
     respawnedOrEvents?: ReadonlySet<number> | readonly RaceEvent[], frameEvents: readonly RaceEvent[] = [],
     replay?: { mode: ReplayCameraMode; focusKartId: number; cut?: boolean }, aliveIds?: ReadonlySet<number>): void {
     const focusId = replay?.focusKartId ?? this.localKartId;
@@ -432,7 +439,7 @@ export class GameRenderer {
     let focusPitch = 0;
     for (const kart of state.karts) {
       const visual = this.ensureKartVisual(kart.id, kart.color, kart.kartClass ?? 'balanced');
-      visual.root.visible = !aliveIds || aliveIds.has(kart.id);
+      visual.root.visible = mode === 'garage' ? kart.id === this.localKartId : !aliveIds || aliveIds.has(kart.id);
       if (!visual.root.visible) continue;
       const fell = respawned.has(kart.id);
       const prev = fell ? kart : previous.karts[kart.id] ?? kart;
@@ -550,15 +557,21 @@ export class GameRenderer {
     }
     const playerVisual = player ? this.kartVisuals[focusId] : undefined;
     let chaseStation: number | null = null;
-    let replayFov: number | undefined;
-    if (replay && replay.mode !== 'chase' && player && playerVisual) {
+    let shotFov: number | undefined;
+    if (mode === 'garage' && playerVisual) {
+      const { position: p, rotation } = playerVisual.root;
+      const heading = rotation.y + THREE.MathUtils.degToRad(42) + (this.reducedMotion ? 0 : this.elapsed * 0.45);
+      this.desiredCamera.set(p.x + Math.sin(heading) * 4.1, p.y + 1.48, p.z + Math.cos(heading) * 4.1);
+      this.desiredTarget.set(p.x, p.y + 0.78, p.z);
+      shotFov = 40;
+    } else if (replay && replay.mode !== 'chase' && player && playerVisual) {
       const { position, rotation } = playerVisual.root;
       const roadY = surfaceHeightAt(this.track, player.trackDistance, player.lateralOffset);
       const shot = computeReplayCamera(replay.mode, this.track, position, rotation.y,
         focusPitch, player.trackDistance, roadY);
       this.desiredCamera.copy(shot.position);
       this.desiredTarget.copy(shot.target);
-      replayFov = shot.fov;
+      shotFov = shot.fov;
     } else if (mode === 'title' && playerVisual) {
       // Keep the selected model clear of the title controls, not at the back of the wide lobby shot.
       const p = playerVisual.root.position;
@@ -600,7 +613,7 @@ export class GameRenderer {
         lookTargetY(this.track, playerPosition.y, roadY, player.airTime > 0), playerPosition.z + Math.cos(heading) * 6 + this.lookAhead.z);
       chaseStation = player.trackDistance;
     }
-    const follow = this.cameraReady && replayFov === undefined ? 1 - Math.exp(-dt * CAMERA_FOLLOW_RATE) : 1;
+    const follow = this.cameraReady && shotFov === undefined ? 1 - Math.exp(-dt * CAMERA_FOLLOW_RATE) : 1;
     if (follow === 1) this.camera.position.copy(this.desiredCamera);
     else this.camera.position.lerp(this.desiredCamera, follow);
     if (chaseStation !== null && playerVisual) {
@@ -617,10 +630,16 @@ export class GameRenderer {
     this.camera.lookAt(this.cameraTarget);
     this.cameraReady = true;
     const kicking = chaseStation !== null && player;
-    const fov = replayFov ?? (kicking
+    const fov = shotFov ?? (kicking
       ? boostFov(replay && modeChanged ? BASE_FOV : this.camera.fov, { boostTime: player.boostTime, phase: state.phase, reducedMotion: this.reducedMotion }, dt)
       : BASE_FOV);
-    if (fov !== this.camera.fov) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
+    // Fit the whole kart even when the preview is narrower than the car is long.
+    const zoom = mode === 'garage' ? Math.min(1, this.camera.aspect / 1.55) : 1;
+    if (fov !== this.camera.fov || zoom !== this.camera.zoom) {
+      this.camera.fov = fov;
+      this.camera.zoom = zoom;
+      this.camera.updateProjectionMatrix();
+    }
     const boost = !!(driving && player && player.boostTime > 0);
     if (!boost) this.superBoost = false;
     const auto = this.superBoost || !!(driving && player && player.effects.autoTime > 0);

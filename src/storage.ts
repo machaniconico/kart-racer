@@ -1,3 +1,4 @@
+import { sanitizeKartCustom, type KartCustomization } from './render/kartCustom';
 import { isSpeedClass, variantSuffix, type RaceVariant, type SpeedClass } from './sim/speedClass';
 
 const SPEED_KEY = 'pocket-circuit.speed-class.v1';
@@ -308,4 +309,16 @@ export function loadKartClass(): StoredKartClass {
 export function saveKartClass(kartClass: StoredKartClass): void {
   if (!KART_CLASS_VALUES.includes(kartClass)) return;
   try { localStorage.setItem(KART_CLASS_KEY, kartClass); } catch { /* The class still applies for this session. */ }
+}
+
+const KART_CUSTOM_KEY = 'pocket-circuit.kart-custom.v1';
+
+export function loadKartCustom(): KartCustomization {
+  try { return sanitizeKartCustom(JSON.parse(localStorage.getItem(KART_CUSTOM_KEY) ?? 'null')); }
+  catch { return sanitizeKartCustom(null); }
+}
+
+export function saveKartCustom(custom: KartCustomization): void {
+  try { localStorage.setItem(KART_CUSTOM_KEY, JSON.stringify(sanitizeKartCustom(custom))); }
+  catch { /* Storage unavailable. */ }
 }

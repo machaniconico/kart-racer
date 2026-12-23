@@ -863,3 +863,22 @@ describe('GameUI time-attack medals', () => {
     expect(refs['ta-medal'].hidden).toBe(true);
   });
 });
+
+it('clears both race badges and the reflection without changing the solo selection', () => {
+  const { ui, refs, root } = fakeUi();
+  const toggle = vi.fn();
+  Object.assign(root, { classList: { toggle } });
+  refs['race-variant'] = fakeEl(['150cc', '200cc']);
+  for (const id of ['speed-badge', 'mirror-badge', 'mirrored']) refs[id] = fakeEl();
+  const view = ui as unknown as GameUI;
+  const settings = { speedClass: '200cc', mirrored: true } as const;
+  view.setVariantSelection(settings);
+  view.setRaceVariant(settings);
+  expect(toggle).toHaveBeenLastCalledWith('mirrored-race', true);
+  expect([refs['speed-badge'].hidden, refs['mirror-badge'].hidden]).toEqual([false, false]);
+  view.setRaceVariant({});
+  expect(toggle).toHaveBeenLastCalledWith('mirrored-race', false);
+  expect([refs['speed-badge'].hidden, refs['mirror-badge'].hidden]).toEqual([true, true]);
+  expect(refs['race-variant'].inputs.map(input => input.checked)).toEqual([false, true]);
+  expect(refs.mirrored).toMatchObject({ checked: true });
+});
