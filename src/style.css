@@ -269,8 +269,8 @@ h1 span { color: var(--lime); }
   .course-picker > .title-options { grid-column: 1 / -1; }
 }
 
-/* M10-09 / M11-10: with twenty courses (three rows) the pinned strip only fits at 1000px+ wide and 960px+ tall (measured at 1280×720: strip top 449 vs content bottom 458.8; at 1280×880: 594 vs 618.8 — the strip is anchored to the bottom, so it gains the full height difference while the vertically centred content gains half, and 960px is the first height with a clear gap). Every other desktop size scrolls with the strip in normal flow (as short landscape does), clear of the online panel on the right. */
-@media (min-width: 701px) and (max-width: 999px) and (min-height: 481px), (min-width: 1000px) and (min-height: 481px) and (max-height: 959px) {
+/* Keep the course picker below variable-height challenge and import feedback. */
+@media (min-width: 701px) and (min-height: 481px) {
   .title-screen { flex-direction: column; align-items: stretch; padding-right: calc(4% + 300px); padding-bottom: 20px; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain; touch-action: pan-y; }
   .course-strip { position: relative; left: auto; right: auto; bottom: auto; flex-wrap: wrap; gap: 14px 34px; margin-top: 16px; }
   .course-picker { max-width: 100%; }
@@ -672,3 +672,37 @@ h1 span { color: var(--lime); }
   [data-play-mode="knockout"] .knockout-hud { top: 82px; left: 8px; flex-direction: column; align-items: start; font-size: 12px; }
   #knockout-banner:not(:empty) { top: 65px; font-size: 13px; }
 }
+
+.challenge-panel {
+  max-width: 390px; margin-top: 12px; padding: 10px 12px;
+  background: var(--ink); border-left: 3px solid var(--lime); border-radius: 5px;
+  font-size: 12px; font-weight: 650; line-height: 1.6; font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+#daily-challenge, .ghost-controls { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+#daily-title, #ghost-opponent, #friend-ghost label { color: var(--lime); font-weight: 800; }
+#daily-date { display: inline-block; color: var(--mint); }
+.ghost-controls { margin-top: 5px; }
+.challenge-panel button {
+  min-height: 44px; min-width: 44px; flex: none; background: var(--lime); color: var(--ink);
+  border: 1px solid var(--lime); border-radius: 5px; padding: 0 10px; font-weight: 800;
+}
+#clear-ghost { background: transparent; color: var(--white); }
+.challenge-panel button:hover { border-color: white; box-shadow: 0 0 0 1px white; }
+.challenge-panel button:active { opacity: .8; }
+#ghost-code, #share-fallback {
+  width: 100%; min-width: 0; min-height: 44px; padding: 6px 8px;
+  border: 1px solid var(--ink); border-radius: 4px; font-size: 16px; color: var(--ink); background: white;
+}
+#ghost-code:focus-visible { outline: 3px solid var(--mint); }
+#ghost-code[aria-invalid=true] { border: 2px solid #ce3846; }
+#daily-badge, #share-status, #share-fallback { grid-column: 1 / -1; }
+#daily-badge, #share-status:not(:empty) { display: block; margin: 10px 0; font-size: 13px; }
+#daily-badge { width: fit-content; background: var(--ink); color: var(--lime); padding: 6px 10px; border-radius: 5px; }
+#share-ghost:disabled { opacity: .6; }
+#share-ghost:focus-visible, #share-fallback:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+[data-play-mode="timeattack"] .finish-summary { flex-wrap: wrap; }
+@media (max-width: 700px) and (orientation: portrait) {
+  .title-screen { scroll-padding-bottom: min(40vh, 160px); }
+}
+#app:not([data-play-mode="timeattack"]) #friend-ghost { display: none; }

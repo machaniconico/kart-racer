@@ -5,6 +5,9 @@ import { AudioEngine } from './audio/AudioEngine';
 import { Controls } from './input/Controls';
 import { ReplayPlayer, ReplayRecorder, type ReplayData } from './replay/replay';
 import { ReplayUI } from './ui/ReplayUI';
+import { buildGhostShareUrl, decodeGhostShareCode, MAX_SHARE_LENGTH, preferGhostCode } from './ghost/share';
+import type { GhostRecord } from './ghost/record';
+import { getDailyChallenge, loadDailyCompletion, saveDailyCompletion, todayDateKey, type DailyChallenge } from './gp/dailyChallenge';
 import { GhostPlayer } from './ghost/player';
 import { computeTaDeltaSec, totalDistance } from './ui/taDelta';
 import { CHECKPOINT_INTERVAL, GhostRecorder } from './ghost/record';
@@ -28,7 +31,7 @@ import { widthAt } from './sim/corridor';
 import { DEFAULT_LAPS, isLapCount } from './sim/laps';
 import { isCpuLevel, isKartClass } from './sim';
 import type { CpuLevel, InputFrame, InputSource, KartClass, RacerSpec, RaceEvent, RaceOptions, RaceState, TrackId } from './sim';
-import { GameUI } from './ui/GameUI';
+import { GameUI, formatPreciseTime } from './ui/GameUI';
 import type { PlayMode } from './ui/GameUI';
 import { GrandPrixUI } from './ui/GrandPrixUI';
 import { LobbyUI } from './ui/LobbyUI';
@@ -134,8 +137,8 @@ function seed(): number {
 }
 
 /** Slot 0 (the player) carries the selected kart class; balanced keeps the legacy default roster untouched. */
-function playerRacers(): RacerSpec[] | undefined {
-  return kartClass === 'balanced' ? undefined : [{ name: 'YOU', color: 0xffbf38, human: true, kartClass }];
+function playerRacers(selected: KartClass = kartClass): RacerSpec[] | undefined {
+  return selected === 'balanced' ? undefined : [{ name: 'YOU', color: 0xffbf38, human: true, kartClass: selected }];
 }
 
 function setKartClass(next: string): void {
@@ -204,6 +207,9 @@ function resetStallCount(): void {
 let frameGapMax = 0;
 let frameGapLast: number | null = null;
 // Time attack only: the kart-0 input recorder and the best run's replay.
+let friend: GhostRecord | null = null;
+let finishedGhost: GhostRecord | null = null;
+let daily: DailyChallenge | null = null;
 let recorder: GhostRecorder | null = null;
 let lastCheckpointTick = -1;
 let ghost: GhostPlayer | null = null;
@@ -262,13 +268,14 @@ function start(): void {
     launch(createSoloRace(seed(), { trackId: nextTrack(gp)!, laps: soloLaps, cpuLevel, racers: playerRacers() }));
   } else if (playMode === 'timeattack') {
     gp = null;
-    const raceSeed = seed();
-    const next = createSoloRace(raceSeed, { trackId: course, laps: soloLaps, karts: 1, itemBoxes: false, racers: playerRacers() });
+    const raceSeed = daily?.seed ?? seed();
+    const raceClass = daily?.kartClass ?? kartClass;
+    const next = createSoloRace(raceSeed, { trackId: course, laps: soloLaps, karts: 1, itemBoxes: false, racers: playerRacers(raceClass) });
     const layout = getTrack(course).def.layoutVersion ?? 1;
-    recorder = new GhostRecorder({ trackId: course, layout, laps: soloLaps, seed: raceSeed, kartClass });
+    recorder = new GhostRecorder({ trackId: course, layout, laps: soloLaps, seed: raceSeed, kartClass: raceClass });
     recorder.checkpoint(next.tick, next);
     lastCheckpointTick = next.tick;
-    const record = loadGhost(course, layout, soloLaps);
+    const record = daily ? null : friend ?? loadGhost(course, layout, soloLaps);
     ghost = null;
     ghostRecordTime = null;
     if (record) {
@@ -331,6 +338,8 @@ function gpNext(): void {
 }
 
 function launch(next: RaceState, ko: KnockoutState | null = null): void {
+  finishedGhost = null;
+  ui.setChallengeResult(false);
   knockout = ko;
   replayData = null;
   if (mode !== 'solo' || ko) replayRecorder = null;
@@ -393,6 +402,9 @@ function confirmLeave(value: boolean): void {
 }
 
 function title(): void {
+  daily = null;
+  finishedGhost = null;
+  refreshDaily();
   knockout = null;
   replayData = replayRecorder = null;
   ui.setReplayAvailable(false);
@@ -427,6 +439,7 @@ function title(): void {
 
 function selectCourse(id: TrackId): void {
   if (screen !== 'title' || fatal || id === course || !TRACK_IDS.includes(id)) return;
+  if (friend) clearFriend('コース変更のため対戦を解除しました。');
   course = id;
   // The title background shows the selected course.
   state = createTitleDemo(course);
@@ -453,7 +466,7 @@ function setPlayMode(next: PlayMode): void {
   playMode = next;
   for (const input of root.querySelectorAll<HTMLInputElement>('#mode-select input')) input.checked = input.value === next;
   ui.setPlayMode(next);
-  ui.setLaps(soloLaps, loadBest(course, getTrack(course).def.layoutVersion ?? 1, soloLaps));
+  ui.setLaps(soloLaps, next === 'timeattack' ? null : loadBest(course, getTrack(course).def.layoutVersion ?? 1, soloLaps));
   if (next === 'timeattack') showTimeAttackBest();
   showTitleTrack();
 }
@@ -510,6 +523,23 @@ function finishTimeAttack(): void {
   const layout = getTrack(state.trackId).def.layoutVersion ?? 1;
   const record = recorder!.finish(state);
   recorder = null;
+  finishedGhost = record;
+  if (daily) {
+    const time = state.karts[0]!.finishTime;
+    const previous = loadDailyCompletion(daily.dateKey);
+    const eligible = time !== null && !usedAutoRun;
+    const improved = eligible && (!previous || time < previous.time);
+    let badge = usedAutoRun ? 'オートラン · 記録対象外' : '未完走';
+    if (eligible) {
+      const medal = evaluateTaMedal(daily.trackId, daily.laps, time);
+      const saved = saveDailyCompletion(daily.dateKey, { time, medal });
+      badge = 'デイリー達成' + (saved ? '' : ' · 保存できませんでした');
+    }
+    ui.setChallengeResult(!!record, daily.dateKey + ' · ' + badge);
+    ui.showResults(state, improved ? time : previous?.time ?? null, improved);
+    return;
+  }
+  ui.setChallengeResult(!!record);
   const previousBest = loadGhost(state.trackId, layout, state.laps)?.time ?? null;
   const isRecord = !usedAutoRun && record !== null && (previousBest === null || record.time < previousBest);
   if (isRecord) { saveGhost(record); medalCache = null; }
@@ -850,6 +880,7 @@ root.querySelector('#laps-select')?.addEventListener('change', (event) => {
   if (!(event.target instanceof HTMLInputElement) || screen !== 'title' || fatal) return;
   const laps = Number(event.target.value);
   if (!isLapCount(laps)) return;
+  if (friend && laps !== friend.laps) clearFriend('周回数変更のため対戦を解除しました。');
   soloLaps = laps;
   state = createTitleDemo(titleTrack());
   previous = captureRenderSnapshot(state);
@@ -858,7 +889,10 @@ root.querySelector('#laps-select')?.addEventListener('change', (event) => {
 });
 
 root.querySelector('#mode-select')?.addEventListener('change', (event) => {
-  if (event.target instanceof HTMLInputElement) setPlayMode(event.target.value as PlayMode);
+  if (event.target instanceof HTMLInputElement) {
+    setPlayMode(event.target.value as PlayMode);
+    if (playMode === 'timeattack') ghostInput.scrollIntoView({ block: 'center' });
+  }
 });
 
 root.querySelector('#cup-select')?.addEventListener('change', (event) => {
@@ -922,6 +956,74 @@ bind('watch-replay', () => {
       ui.show('results');
     },
   });
+});
+
+function refreshDaily(): void {
+  const key = todayDateKey();
+  ui.setDaily(getDailyChallenge(key), loadDailyCompletion(key));
+}
+
+function clearFriend(message: string): void {
+  friend = null;
+  ui.setOpponent('');
+  ui.setFriendStatus(message);
+}
+
+function selectTimeAttack(trackId: TrackId, laps: number): void {
+  soloLaps = laps;
+  course = trackId;
+  ui.setCourse(course, null);
+  setPlayMode('timeattack');
+}
+
+function importGhost(input: string): void {
+  if (screen !== 'title' || fatal) return;
+  const decoded = decodeGhostShareCode(input);
+  if ('error' in decoded || !isLapCount(decoded.record.laps)) {
+    ui.setFriendStatus('error' in decoded ? decoded.error : '現在対戦できるのは1〜3周です。', true);
+    return;
+  }
+  const { record, label } = decoded;
+  selectTimeAttack(record.trackId, record.laps);
+  friend = record;
+  ui.setOpponent(`${label || 'フレンド'} · ${getTrack(course).def.name} · ${soloLaps}周 · ${formatPreciseTime(record.time)}`);
+  ui.setFriendStatus('フレンドのゴーストを読み込みました');
+}
+
+const ghostInput = root.querySelector<HTMLInputElement>('#ghost-code')!;
+root.querySelector('#friend-ghost')!.addEventListener('submit', event => {
+  event.preventDefault();
+  importGhost(ghostInput.value);
+});
+bind('clear-ghost', () => {
+  clearFriend('対戦を解除しました。');
+  ghostInput.focus();
+});
+bind('start-daily', () => {
+  if (screen !== 'title' || fatal) return;
+  daily = getDailyChallenge(todayDateKey());
+  clearFriend('');
+  selectTimeAttack(daily.trackId, daily.laps);
+  start();
+});
+bind('share-ghost', async () => {
+  const record = finishedGhost;
+  if (!record || screen !== 'results') return;
+  const url = buildGhostShareUrl(location.origin + location.pathname, record);
+  const codeOnly = preferGhostCode(url);
+  const value = codeOnly ? new URL(url).searchParams.get('ghost')! : url;
+  if (value.length > MAX_SHARE_LENGTH) {
+    ui.setShareStatus('記録が64KBを超えたため共有できません。');
+    return;
+  }
+  const kind = codeOnly ? 'ゴーストコード' : '共有URL';
+  ui.setShareStatus('コピー中…', '', true);
+  try {
+    await navigator.clipboard.writeText(value);
+    if (record === finishedGhost) ui.setShareStatus(kind + 'をコピーしました。');
+  } catch {
+    if (record === finishedGhost) ui.setShareStatus('自動コピーできませんでした。下の' + kind + 'をコピーしてください。', value);
+  }
 });
 
 bind('start-race', start);
@@ -1092,6 +1194,22 @@ function frame(now: number): void {
 }
 
 ui.show('title');
+refreshDaily();
+let dailyTimer: number;
+function scheduleDailyRefresh(): void {
+  const midnight = new Date();
+  midnight.setHours(24, 0, 0, 0);
+  dailyTimer = window.setTimeout(() => {
+    refreshDaily();
+    scheduleDailyRefresh();
+  }, Math.max(1, midnight.getTime() - Date.now()));
+}
+scheduleDailyRefresh();
+if (new URLSearchParams(location.search).has('ghost')) {
+  setPlayMode('timeattack');
+  importGhost(location.href);
+  ghostInput.scrollIntoView({ block: 'center' });
+}
 frameId = requestAnimationFrame(frame);
 
 // This bridge is compiled away unless development or the explicit E2E mode enables it.
@@ -1221,6 +1339,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KART_DEBUG === '1') {
 
 if (import.meta.hot) import.meta.hot.dispose(() => {
   disposed = true;
+  clearTimeout(dailyTimer);
   replay?.destroy();
   cancelAnimationFrame(frameId);
   host?.close();

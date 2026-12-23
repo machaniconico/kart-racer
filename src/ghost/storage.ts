@@ -20,8 +20,8 @@ function validLayout(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 }
 
-function validLaps(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 3;
+function validLaps(value: unknown, max = 3): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max;
 }
 
 function readRecords(key: string): Record<string, unknown> {
@@ -33,9 +33,10 @@ function readRecords(key: string): Record<string, unknown> {
   } catch { return {}; }
 }
 
-function validGhost(value: unknown): value is GhostRecord {
+export function validGhostData(value: unknown, maxLaps: number): value is Omit<GhostRecord, 'kartClass'> & { kartClass?: unknown } {
   if (!isObject(value) || value.format !== GHOST_FORMAT || typeof value.trackId !== 'string' ||
-    !knownTracks.has(value.trackId) || !validLayout(value.layout) || !validLaps(value.laps) ||
+    !knownTracks.has(value.trackId) || !validLayout(value.layout) ||
+    !validLaps(value.laps, maxLaps) ||
     !Number.isSafeInteger(value.seed) || !validTime(value.time) ||
     typeof value.ticks !== 'number' || !Number.isInteger(value.ticks) || value.ticks < 0 || value.ticks > MAX_GHOST_TICKS ||
     typeof value.frames !== 'string' || !Array.isArray(value.lapTimes) || value.lapTimes.length !== value.laps ||
@@ -47,7 +48,12 @@ function validGhost(value: unknown): value is GhostRecord {
       typeof checkpoint.distance !== 'number' || !Number.isFinite(checkpoint.distance) || checkpoint.distance < 0) return false;
     previousTick = checkpoint.tick;
   }
-  decodeFrames(value.frames, value.ticks);
+  try { decodeFrames(value.frames, value.ticks); } catch { return false; }
+  return true;
+}
+
+function validGhost(value: unknown): value is GhostRecord {
+  if (!validGhostData(value, 3)) return false;
   // An invalid kartClass is dropped (treated as balanced) rather than rejecting the whole ghost.
   if ('kartClass' in value && (!isKartClass(value.kartClass) || value.kartClass === 'balanced')) delete value.kartClass;
   return true;

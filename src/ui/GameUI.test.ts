@@ -25,6 +25,7 @@ import { CUPS } from '../gp/grandPrix';
 import { sampleTrack } from '../sim/track';
 import { createRouletteView } from './itemIcons';
 import { createRace } from '../sim/race';
+import { createKnockoutState, stepKnockout } from '../sim/knockout';
 import type { ItemType } from '../sim/types';
 
 const courseNames = tracks.names!;
@@ -587,6 +588,53 @@ describe('GameUI B5 presentation', () => {
     const update = (s: unknown) => (ui as unknown as { update(s: unknown): void }).update(s);
     return { ui, refs, any: any as Record<string, ReturnType<typeof animated>>, update };
   }
+
+  it('warns only the last survivor and clears a cut announcement after three seconds without restarting it', () => {
+    const { ui, any } = raceUi(true);
+    const game = ui as unknown as GameUI;
+    const state = createRace(1);
+    const ko = createKnockoutState(state.karts);
+    state.phase = 'racing';
+    state.karts[0].trackDistance -= 10;
+    game.setPlayMode('knockout');
+    game.update(state, ko);
+    expect(any['knockout-alive'].textContent).toBe('生存 8/8');
+    expect(any['knockout-danger'].textContent).toBe('⚠ 最下位・脱落圏');
+    state.karts.slice(0, 7).forEach(kart => kart.lap = 1);
+    state.karts[0].lapProgress = 40;
+    state.karts[0].startedLap = true;
+    stepKnockout(ko, state, 0);
+    vi.useFakeTimers();
+    vi.stubGlobal('window', { setTimeout, clearTimeout });
+    try {
+      game.update(state, ko);
+      expect(any['knockout-alive'].textContent).toBe('生存 7/8');
+      expect(any['knockout-danger'].textContent).toBe('');
+      vi.advanceTimersByTime(2999);
+      game.update(state, ko);
+      expect(any['knockout-banner'].textContent).toBe('LAP 1 脱落: TAFF');
+      vi.advanceTimersByTime(1);
+      expect(any['knockout-banner'].textContent).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([true, false])('shows knockout placement and outcome for winner=%s', won => {
+    const { ui, refs } = raceUi(true);
+    ui.setPlayMode('knockout');
+    ui.show = () => undefined;
+    vi.stubGlobal('document', { createElement: animated });
+    const state = createRace(1);
+    const ko = createKnockoutState(state.karts);
+    state.karts.forEach(kart => kart.lap = won ? 7 : kart.id === 0 ? 0 : 1);
+    if (won) state.karts[0].finishTime = 90;
+    for (let i = 0; i < 7 && !ko.finished; i++) stepKnockout(ko, state, 0);
+    ui.showResults(state, null, false, { knockout: ko });
+    expect(refs['results-heading'].textContent).toBe(won ? '優勝' : 'LAP 1 脱落');
+    expect(refs['result-position'].dataset.rank).toBe(won ? '1' : '8');
+    expect(refs['result-laps'].textContent).toContain(won ? '最終順位 1位' : '最終順位 8位');
+  });
 
   it('tags the countdown 3/2/1/go and animates 280 ms pops and a 160 ms GO flash once per change', () => {
     const { any, update } = raceUi(false);

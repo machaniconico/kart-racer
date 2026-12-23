@@ -243,3 +243,16 @@ it('emits trick and landing once per transition and suppresses respawn landings'
   frame(new Set([0]));
   expect(spawn.mock.calls.map(([kind]) => kind)).toEqual(['trick', 'landing']);
 });
+
+it('hides eliminated kart models and their attached effects, restoring the same roots on retry', () => {
+  const state = createRace(7, { karts: 3 });
+  const r = new GameRenderer(canvas, state, 0, { webgl: fakeWebGL() });
+  renderers.push(r);
+  const { kartVisuals } = r as unknown as { kartVisuals: KartModelParts[] };
+  const roots = kartVisuals.map(kart => kart.root);
+  const snapshot = captureRenderSnapshot(state);
+  r.update(state, snapshot, 1, 0, 'race', undefined, [], undefined, new Set([0, 2]));
+  expect(roots.map(root => root.visible)).toEqual([true, false, true]);
+  r.update(state, snapshot, 1, 0, 'race');
+  expect(roots.every((root, id) => root.visible && root === kartVisuals[id].root)).toBe(true);
+});

@@ -11,7 +11,8 @@ import { evaluateTaMedal, nextMedalTarget } from '../gp/medals';
 import type { TaMedal } from '../gp/medals';
 import { isKartClass } from '../sim/kartClasses';
 import type { KartClass } from '../sim/kartClasses';
-import { kartClassBarsHtml, kartClassOptions, MEDAL_LABELS, medalBadgeSvg, TROPHY_LABELS, trophyBadgeSvg } from './badges';
+import type { DailyChallenge, DailyCompletion } from '../gp/dailyChallenge';
+import { KART_CLASS_LABELS, kartClassBarsHtml, kartClassOptions, MEDAL_LABELS, medalBadgeSvg, TROPHY_LABELS, trophyBadgeSvg } from './badges';
 import { COURSE_META } from './courseMeta';
 import { ROULETTE_TIME } from '../sim/items';
 import { emptyItemIcon as emptyItem, icon, itemColors, itemIcon, itemName, itemShortName, createRouletteView, rouletteStripHtml, stepRoulette, ROULETTE_SETTLE } from './itemIcons';
@@ -158,6 +159,22 @@ export class GameUI {
           <p class="title-tagline">曲がれ。風になれ。</p>
           <p class="title-description">丘を越えて、カーブを抜けて。<br>7台のライバルと、小さな冒険。</p>
           <button id="start-race" class="primary-button start-button" type="button"><span>レースをはじめる</span>${arrow}</button>
+          <form id="friend-ghost" class="challenge-panel">
+            <label for="ghost-code">フレンドのゴースト対戦</label>
+            <div class="ghost-controls">
+              <input id="ghost-code" aria-describedby="ghost-status" placeholder="コードまたは共有URL" autocomplete="off" spellcheck="false">
+              <button id="import-ghost" type="submit">読込</button>
+              <button id="clear-ghost" type="button" hidden>クリア</button>
+            </div>
+            <p id="ghost-status" role="status"></p>
+            <strong id="ghost-opponent"></strong>
+          </form>
+          <section id="daily-challenge" class="challenge-panel" aria-labelledby="daily-title">
+            <div><strong id="daily-title">本日のデイリーチャレンジ</strong> <time id="daily-date"></time>
+              <p id="daily-course"></p><p id="daily-best"></p>
+            </div>
+            <button type="button" id="start-daily" aria-describedby="daily-course">挑戦する</button>
+          </section>
           <fieldset id="kart-class-select" class="kart-class-select"><legend>KART</legend><div class="kart-class-options">${kartClassOptions}</div><div id="kart-class-bars" class="kart-class-bars" data-kart-class="balanced" aria-label="カート性能">${kartClassBarsHtml('balanced')}</div></fieldset>
           <label class="sens-setting touch-only"><span class="sens-name">ステア感度</span><input id="sens-title" class="sens-slider" type="range" min="1" max="5" step="1" value="3" aria-label="ステア感度（左: ゆるやか、右: 敏感）"><output class="sens-value">3</output></label>
           <label class="assist-setting"><span>ハンドルアシスト</span><input id="assist-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
@@ -202,12 +219,15 @@ export class GameUI {
 
       <p id="knockout-banner" role="status" aria-live="polite" aria-atomic="true"></p>
       <section id="results-screen" class="screen results-screen" aria-labelledby="results-heading" hidden>
-        <div class="results-content">
+        <div id="finish-screen" class="results-content">
           <div class="results-heading-row"><div><span id="results-course" class="eyebrow">${initialCourse} · ${DEFAULT_LAPS} LAPS</span><h2 id="results-heading">FINISH!</h2></div><span id="result-position" class="result-position">1<span>位</span></span></div>
           <div class="finish-summary"><div><span>YOUR TIME</span><strong id="finish-time">00:00.00</strong></div><span id="new-record" class="record-badge" hidden>NEW BEST!</span><div id="ta-medal" class="ta-medal" data-medal="" hidden><span id="ta-medal-badge" class="ta-medal-badge"></span><div><strong id="ta-medal-name">NO MEDAL</strong><small id="ta-medal-next"></small></div></div><span id="best-lap-record" class="record-badge" hidden>BEST LAP!</span><div class="finish-best"><span>PERSONAL BEST</span><strong id="finish-best">—</strong></div></div>
           <ol id="leaderboard" class="leaderboard" aria-label="レース順位"></ol>
           <p id="result-laps" class="result-laps"></p>
-          <div class="result-actions"><button id="retry-race" class="primary-button" type="button"><span id="retry-label">もう一度走る</span>${arrow}</button><button id="watch-replay" class="secondary-button" type="button" hidden>リプレイ</button><button id="back-title" class="secondary-button" type="button">タイトルへ</button></div>
+          <strong id="daily-badge" hidden></strong>
+          <div class="result-actions"><button id="retry-race" class="primary-button" type="button"><span id="retry-label">もう一度走る</span>${arrow}</button><button id="watch-replay" class="secondary-button" type="button" hidden>リプレイ</button><button id="share-ghost" class="secondary-button" type="button" hidden>ゴースト共有</button><button id="back-title" class="secondary-button" type="button">タイトルへ</button></div>
+          <p id="share-status" role="status"></p>
+          <input id="share-fallback" readonly hidden aria-label="ゴースト共有データ" aria-describedby="share-status">
         </div>
       </section>
 
@@ -262,6 +282,42 @@ export class GameUI {
     overlay.style.backgroundColor = color;
     this.screenFlash = overlay.animate?.([{ opacity: Math.min(1, intensity) }, { opacity: 0 }],
       { duration: 260, easing: 'ease-out' });
+  }
+
+  setDaily(day: DailyChallenge, result: DailyCompletion | null): void {
+    this.text('daily-date', day.dateKey);
+    this.text('daily-course', `${getTrack(day.trackId).def.name} · ${KART_CLASS_LABELS[day.kartClass]} · ${day.laps}周`);
+    this.text('daily-best', result
+      ? `${result.medal ? MEDAL_LABELS[result.medal] : '完走'} · BEST ${formatPreciseTime(result.time)}`
+      : `未挑戦 · BRONZE ${formatPreciseTime(day.targets.bronze)}`);
+  }
+
+  setFriendStatus(message: string, error = false): void {
+    this.text('ghost-status', message);
+    const input = this.get<HTMLInputElement>('ghost-code');
+    input.setAttribute('aria-invalid', String(error));
+    if (!error) input.value = '';
+  }
+
+  setOpponent(description: string): void {
+    this.text('ghost-opponent', description);
+    this.get('clear-ghost').hidden = !description;
+  }
+
+  setChallengeResult(canShare: boolean, badge = ''): void {
+    this.get('daily-badge').hidden = !badge;
+    this.text('daily-badge', badge);
+    this.get('share-ghost').hidden = !canShare;
+    this.setShareStatus('');
+  }
+
+  setShareStatus(message: string, fallback = '', pending = false): void {
+    this.text('share-status', message);
+    this.get<HTMLButtonElement>('share-ghost').disabled = pending;
+    const input = this.get<HTMLInputElement>('share-fallback');
+    input.hidden = !fallback;
+    input.value = fallback;
+    if (fallback) { input.focus(); input.select(); }
   }
 
   setReplayAvailable(available: boolean): void {
