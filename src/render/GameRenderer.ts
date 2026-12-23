@@ -397,7 +397,7 @@ export class GameRenderer {
    */
   update(state: RaceState, previous: RenderSnapshot, alpha: number, dt: number, mode: 'title' | 'lobby' | 'race' | 'results',
     respawnedOrEvents?: ReadonlySet<number> | readonly RaceEvent[], frameEvents: readonly RaceEvent[] = [],
-    replay?: { mode: ReplayCameraMode; focusKartId: number; cut?: boolean }): void {
+    replay?: { mode: ReplayCameraMode; focusKartId: number; cut?: boolean }, aliveIds?: ReadonlySet<number>): void {
     const focusId = replay?.focusKartId ?? this.localKartId;
     const player = state.karts.find(kart => kart.id === focusId);
     const explicitCuts = respawnedOrEvents && 'has' in respawnedOrEvents;
@@ -432,7 +432,8 @@ export class GameRenderer {
     let focusPitch = 0;
     for (const kart of state.karts) {
       const visual = this.ensureKartVisual(kart.id, kart.color, kart.kartClass ?? 'balanced');
-      visual.root.visible = true;
+      visual.root.visible = !aliveIds || aliveIds.has(kart.id);
+      if (!visual.root.visible) continue;
       const fell = respawned.has(kart.id);
       const prev = fell ? kart : previous.karts[kart.id] ?? kart;
       visual.root.position.set(mix(prev.x, kart.x, alpha), mix(prev.y, kart.y, alpha), mix(prev.z, kart.z, alpha));
@@ -633,7 +634,7 @@ export class GameRenderer {
       this.camera.rotateY(shake.yaw);
       this.camera.rotateZ(shake.roll);
     }
-    this.updateDust(state, respawned);
+    this.updateDust(state, respawned, aliveIds);
     const opacity = !replay && kicking && driving ? slipstreamLineOpacity(
       speedLineOpacity(player.speed, auto ? 1 : player.boostTime, this.reducedMotion), player.slipstreamTime, this.reducedMotion) : 0;
     this.speedLines.update(opacity, auto ? 'auto' : boost ? 'boost' : player && player.slipstreamTime > 0 ? 'slipstream' : 'normal', dt);
@@ -748,9 +749,9 @@ export class GameRenderer {
     }
   }
 
-  private updateDust(state: RaceState, respawned: ReadonlySet<number>): void {
+  private updateDust(state: RaceState, respawned: ReadonlySet<number>, aliveIds?: ReadonlySet<number>): void {
     const transform = this.dustTransform;
-    const emitters = state.phase === 'racing' ? state.karts.filter(kart => !respawned.has(kart.id)).map(kart => {
+    const emitters = state.phase === 'racing' ? state.karts.filter(kart => !respawned.has(kart.id) && (!aliveIds || aliveIds.has(kart.id))).map(kart => {
       const here = sampleTrack(this.track, kart.trackDistance);
       const ahead = sampleTrack(this.track, kart.trackDistance + 1);
       return { ...kart,

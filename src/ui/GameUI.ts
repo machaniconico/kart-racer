@@ -1,3 +1,4 @@
+import { isDangerZone, knockoutStandings, KNOCKOUT_LAPS, type KnockoutState } from '../sim/knockout';
 import { DEFAULT_LAPS, LAP_CHOICES, getRank } from '../sim/laps';
 import { getFinishTimeRemaining, isRaceTimedOut, windAt } from '../sim/race';
 import { getTrack, TRACK_IDS } from '../sim/tracks';
@@ -21,7 +22,7 @@ import { detectRearThreat, rearThreatLabel, REAR_WARN_FLASH } from './rearThreat
 import { bannerForEvents, formatTaDelta, taDeltaTone } from './taDelta';
 
 type Screen = 'title' | 'lobby' | 'race' | 'results' | 'standings' | 'replay';
-export type PlayMode = 'race' | 'gp' | 'timeattack';
+export type PlayMode = 'race' | 'gp' | 'timeattack' | 'knockout';
 type Mode = 'solo' | 'host' | 'guest';
 
 const arrow = icon('<path d="M4 12h15M13 5l7 7-7 7"/>');
@@ -119,6 +120,8 @@ export class GameUI {
   private inkMounted = false;
   /** Laps of the current race, for the final-lap banner (set by update). */
   private raceLaps = DEFAULT_LAPS;
+  private knockoutTimer?: number;
+  private announcedLap = 0;
   /** performance.now() deadline of the race banner; 0 = none. */
   private bannerUntil = 0;
   private lastThreatKey = '';
@@ -160,6 +163,7 @@ export class GameUI {
           <label class="assist-setting"><span>ハンドルアシスト</span><input id="assist-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
           <label class="assist-setting"><span>自動アクセル</span><input id="auto-accel-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
           <label class="assist-setting solo-only"><span>オートラン（AI運転）</span><input id="autorun-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
+          <p class="knockout-rules">サバイバル（最大${KNOCKOUT_LAPS}周） · 毎周、最下位が脱落</p>
           <div class="title-record"><span>PERSONAL BEST</span><strong id="title-best">まだ記録はありません</strong></div>
         </div>
         <aside class="title-help" aria-label="操作方法">
@@ -168,7 +172,7 @@ export class GameUI {
           <p class="touch-help">左手で曲がる。右手でドリフト。<br>アクセルは自動でも、手動でも。</p>
           <p class="drift-tip">ドリフトをためて、離すとターボ。</p>
         </aside>
-        <footer class="course-strip"><div><span id="course-index" class="course-index">01</span><span><small>THE CIRCUIT</small><strong id="course-name">${initialCourse}</strong><span id="course-traits" class="course-traits"></span></span></div><div class="course-picker"><small aria-hidden="true">SELECT COURSE</small><div id="course-select" class="course-select" role="radiogroup" aria-label="コースを選ぶ">${courseOptions}</div><fieldset id="laps-select" class="laps-select"><legend>周回数</legend><div class="laps-options">${LAP_CHOICES.map(n => `<label class="laps-option"><input type="radio" name="solo-laps" value="${n}"${n === DEFAULT_LAPS ? ' checked' : ''}><span>${n} 周</span></label>`).join('')}</div></fieldset><div class="title-options"><fieldset id="mode-select" class="laps-select option-select"><legend>モード</legend><div class="laps-options">${modeOptions}</div></fieldset><fieldset id="cup-select" class="laps-select option-select" hidden><legend>カップ</legend><div class="laps-options">${cupOptions}</div></fieldset><fieldset id="cpu-select" class="laps-select option-select"><legend>CPU</legend><div class="laps-options">${cpuOptions}</div></fieldset></div></div><div><small>ON THE GRID</small><strong>8 RACERS</strong></div><div><small>TO THE FINISH</small><strong id="title-laps">${DEFAULT_LAPS} LAPS</strong></div><span class="course-footnote">A FRESH LITTLE ESCAPE.</span></footer>
+        <footer class="course-strip"><div><span id="course-index" class="course-index">01</span><span><small>THE CIRCUIT</small><strong id="course-name">${initialCourse}</strong><span id="course-traits" class="course-traits"></span></span></div><div class="course-picker"><small aria-hidden="true">SELECT COURSE</small><div id="course-select" class="course-select" role="radiogroup" aria-label="コースを選ぶ">${courseOptions}</div><fieldset id="laps-select" class="laps-select"><legend>周回数</legend><div class="laps-options">${LAP_CHOICES.map(n => `<label class="laps-option"><input type="radio" name="solo-laps" value="${n}"${n === DEFAULT_LAPS ? ' checked' : ''}><span>${n} 周</span></label>`).join('')}</div></fieldset><div class="title-options"><fieldset id="mode-select" class="laps-select option-select"><legend>モード</legend><div class="laps-options">${modeOptions}${radio('knockout-option', 'mode', 'knockout', 'ノックアウト', false)}</div></fieldset><fieldset id="cup-select" class="laps-select option-select" hidden><legend>カップ</legend><div class="laps-options">${cupOptions}</div></fieldset><fieldset id="cpu-select" class="laps-select option-select"><legend>CPU</legend><div class="laps-options">${cpuOptions}</div></fieldset></div></div><div><small>ON THE GRID</small><strong>8 RACERS</strong></div><div><small>TO THE FINISH</small><strong id="title-laps">${DEFAULT_LAPS} LAPS</strong></div><span class="course-footnote">A FRESH LITTLE ESCAPE.</span></footer>
       </section>
 
       <section id="lobby-screen" class="screen lobby-screen" aria-label="ロビー" hidden></section>
@@ -176,6 +180,10 @@ export class GameUI {
       <section id="race-screen" class="screen race-screen" aria-label="レース" hidden>
         <div id="screen-flash" class="screen-flash" aria-hidden="true"></div>
         <div class="race-position" aria-label="順位とラップ"><div id="position-group" class="position-group"><span class="hud-eyebrow">POSITION</span><div><strong id="position-value">8</strong><span id="position-total" class="position-total">/ 8</span></div></div><div class="lap-group"><span class="hud-eyebrow">LAP</span><strong><span id="lap-value">1</span><span id="lap-total" class="lap-total"> / ${DEFAULT_LAPS}</span></strong></div></div>
+        <div class="knockout-hud">
+          <strong id="knockout-alive"></strong>
+          <p id="knockout-danger" role="status" aria-live="polite"></p>
+        </div>
         <div class="race-times"><div><span>TOTAL</span><strong id="total-time">00:00.00</strong></div><div><span>LAP</span><strong id="lap-time">00:00.00</strong></div><div class="best-lap-line"><span>BEST LAP</span><strong id="best-lap">—</strong></div></div>
         <div id="item-display" class="item-display"><div id="item-hud-icon" class="item-icon">${emptyItem}</div><div><span class="hud-eyebrow">YOUR ITEM</span><strong id="item-name">ボックスを取ろう</strong><span class="item-key"><kbd>SHIFT</kbd> / <kbd>E</kbd> で使う</span></div></div>
         <div id="countdown-display" class="countdown-display" role="status" aria-live="polite" hidden>3</div>
@@ -192,6 +200,7 @@ export class GameUI {
         </div>
       </section>
 
+      <p id="knockout-banner" role="status" aria-live="polite" aria-atomic="true"></p>
       <section id="results-screen" class="screen results-screen" aria-labelledby="results-heading" hidden>
         <div class="results-content">
           <div class="results-heading-row"><div><span id="results-course" class="eyebrow">${initialCourse} · ${DEFAULT_LAPS} LAPS</span><h2 id="results-heading">FINISH!</h2></div><span id="result-position" class="result-position">1<span>位</span></span></div>
@@ -265,6 +274,11 @@ export class GameUI {
     this.screenFlash = undefined;
     if (screen !== 'race') updateInkOverlay(0);
     if (screen !== 'results') { this.cancelConfetti?.(); this.cancelConfetti = null; }
+    if (screen !== 'results' && this.announcedLap) {
+      window.clearTimeout(this.knockoutTimer);
+      this.text('knockout-banner', '');
+      this.announcedLap = 0;
+    }
     this.screen = screen;
     this.root.dataset.screen = screen;
     this.setBackgroundResolution(screen);
@@ -380,7 +394,7 @@ export class GameUI {
     return this.playMode === 'gp' ? '順位表へ' : 'もう一度走る';
   }
 
-  /** Title / HUD / result variants for race, grand prix and time attack. */
+  /** Title, HUD and result variants for the selected mode. */
   setPlayMode(mode: PlayMode): void {
     this.playMode = mode;
     this.root.dataset.playMode = mode;
@@ -529,7 +543,19 @@ export class GameUI {
     }
   }
 
-  update(state: RaceState): void {
+  private updateKnockout(ko: KnockoutState, state: RaceState): void {
+    this.text('knockout-alive', `生存 ${ko.alive.size}/${state.karts.length}`);
+    const danger = state.phase === 'racing' && isDangerZone(ko, state, this.localKartId);
+    this.text('knockout-danger', danger ? '⚠ 最下位・脱落圏' : '');
+    const event = ko.latestEvent;
+    if (!event || event.lap === this.announcedLap) return;
+    this.announcedLap = event.lap;
+    this.text('knockout-banner', `LAP ${event.lap} 脱落: ${event.name}`);
+    window.clearTimeout(this.knockoutTimer);
+    this.knockoutTimer = window.setTimeout(() => this.text('knockout-banner', ''), 3000);
+  }
+
+  update(state: RaceState, ko?: KnockoutState | null): void {
     const player = state.karts.find((kart) => kart.id === this.localKartId);
     if (!this.inkMounted) {
       createInkOverlay(this.root);
@@ -544,8 +570,12 @@ export class GameUI {
     }
     this.updateRearThreat(state);
     this.setCourseLabels(state.trackId);
-    this.text('position-value', String(getRank(state, this.localKartId)));
-    this.text('position-total', `/ ${state.karts.length}`);
+    if (ko) this.updateKnockout(ko, state);
+    const active = ko ? { ...state, karts: state.karts.filter(kart => ko.alive.has(kart.id)) } : state;
+    const position = ko?.finished && ko.latestEvent?.kartId === player.id
+      ? ko.latestEvent.rank : getRank(active, this.localKartId);
+    this.text('position-value', String(position));
+    this.text('position-total', `/ ${Math.max(active.karts.length, position)}`);
     this.text('lap-value', String(Math.min(state.laps, player.lap + 1)));
     this.text('lap-total', ` / ${state.laps}`);
     this.text('total-time', formatTime(player.finishTime ?? state.time));
@@ -560,7 +590,7 @@ export class GameUI {
     this.text('countdown-display', countText);
     countdown.classList.toggle('is-go', !counting);
     this.stepCountdown(countdown, counting ? countText : 'go');
-    const remaining = getFinishTimeRemaining(state);
+    const remaining = ko ? null : getFinishTimeRemaining(state);
     this.get('finish-countdown').hidden = remaining === null || state.phase !== 'racing';
     this.text('finish-countdown', remaining === null ? '' : `レース終了まで ${Math.ceil(remaining)}秒`);
     this.get('wrong-way').hidden = !player.wrongWay && player.lapValid;
@@ -592,7 +622,7 @@ export class GameUI {
     this.updateItem(player);
     if (state.tick !== this.lastMapTick && (state.tick % 4 === 0 || this.lastMapTick < 0)) {
       this.lastMapTick = state.tick;
-      this.drawMap(state);
+      this.drawMap(active);
     }
   }
 
@@ -693,15 +723,20 @@ export class GameUI {
     this.text('item-announce', '');
   }
 
-  showResults(state: RaceState, best: number | null, isRecord: boolean, extra?: { bestLap?: number | null; isLapRecord?: boolean }): void {
+  showResults(state: RaceState, best: number | null, isRecord: boolean, extra?: { bestLap?: number | null; isLapRecord?: boolean; knockout?: KnockoutState }): void {
     const player = state.karts.find((kart) => kart.id === this.localKartId);
     if (!player) return;
-    const rank = getRank(state, this.localKartId);
+    const ko = extra?.knockout;
+    const order = ko ? knockoutStandings(ko, state)
+      : [...state.karts].sort((a, b) => getRank(state, a.id) - getRank(state, b.id));
+    const rank = order.indexOf(player) + 1;
     const reduced = this.reducedMotion?.matches ?? false;
-    const didFinish = player.finishTime !== null;
-    this.text('results-course', `${getTrack(state.trackId).def.name} · ${state.laps} LAPS`);
+    const didFinish = ko ? ko.winnerId === player.id : player.finishTime !== null;
+    const raceLabel = ko ? 'ノックアウト' : `${state.laps} LAPS`;
+    this.text('results-course', `${getTrack(state.trackId).def.name} · ${raceLabel}`);
     const timeAttack = this.playMode === 'timeattack';
-    this.text('results-heading', timeAttack ? 'TIME ATTACK' : didFinish ? 'FINISH!' : 'RACE OVER');
+    this.text('results-heading', ko ? (didFinish ? '優勝' : `LAP ${ko.latestEvent?.lap} 脱落`)
+      : timeAttack ? 'TIME ATTACK' : didFinish ? 'FINISH!' : 'RACE OVER');
     this.get('result-position').hidden = timeAttack;
     this.get('leaderboard').hidden = timeAttack;
     this.get('best-lap-record').hidden = !(extra?.isLapRecord && didFinish);
@@ -709,14 +744,13 @@ export class GameUI {
     positionEl.innerHTML = `${rank}<span>位</span>`;
     positionEl.dataset.rank = String(rank);
     positionEl.dataset.ordinal = ordinal(rank);
-    this.text('finish-time', didFinish ? formatTime(player.finishTime!) : 'DNF');
+    this.text('finish-time', ko ? formatTime(state.time) : didFinish ? formatTime(player.finishTime!) : 'DNF');
     this.text('finish-best', best === null ? '—' : timeAttack ? formatPreciseTime(best) : formatTime(best));
     this.showMedalResult(state, best, timeAttack);
     this.get('new-record').hidden = !isRecord || !didFinish;
     const list = this.get('leaderboard');
     this.motionAnims = [];
     list.replaceChildren();
-    const order = [...state.karts].sort((a, b) => getRank(state, a.id) - getRank(state, b.id));
     for (const [index, kart] of order.entries()) {
       const row = document.createElement('li');
       row.className = kart.id === this.localKartId ? 'leaderboard-row is-player' : 'leaderboard-row';
@@ -736,7 +770,9 @@ export class GameUI {
       }
       const time = document.createElement('span');
       time.className = 'racer-time';
-      time.textContent = formatResultTime(state, kart);
+      const out = ko?.eliminated.find(event => event.kartId === kart.id);
+      time.textContent = !ko ? formatResultTime(state, kart)
+        : out ? `LAP ${out.lap} 脱落` : ko.winnerId === kart.id ? '優勝' : '生存';
       row.append(position, swatch, name, time);
       list.append(row);
       if (!reduced) this.play(row, [{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }],
@@ -744,7 +780,7 @@ export class GameUI {
     }
     const lapResults = player.lapTimes.map((time, index) => `LAP ${index + 1}  ${formatTime(time)}`);
     if (!didFinish) lapResults.push(`未完走 · ${player.lap} / ${state.laps} 周完了`);
-    this.text('result-laps', lapResults.join('   /   '));
+    this.text('result-laps', ko ? `ノックアウト · 最終順位 ${rank}位 / ${order.length}台` : lapResults.join('   /   '));
     if (!timeAttack) this.setBest(best);
     this.show('results');
     if (!reduced) {
@@ -758,7 +794,7 @@ export class GameUI {
     for (const input of this.get('laps-select').querySelectorAll<HTMLInputElement>('input')) {
       input.checked = Number(input.value) === laps;
     }
-    this.text('title-laps', `${laps} LAPS`);
+    this.text('title-laps', `${this.playMode === 'knockout' ? KNOCKOUT_LAPS : laps} LAPS`);
     this.setBest(best);
   }
 

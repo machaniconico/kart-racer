@@ -1,4 +1,6 @@
 import './style.css';
+import { createKnockoutRace, stepKnockoutRace } from './knockoutRace';
+import type { KnockoutState } from './sim/knockout';
 import { AudioEngine } from './audio/AudioEngine';
 import { Controls } from './input/Controls';
 import { ReplayPlayer, ReplayRecorder, type ReplayData } from './replay/replay';
@@ -83,7 +85,8 @@ ui.onRoulette = (kind) => audio.playRoulette(kind);
 /** Title selection; solo races and new rooms start on this course. */
 let course: TrackId = 'meadow';
 let soloLaps = DEFAULT_LAPS;
-const PLAY_MODES: readonly PlayMode[] = ['race', 'gp', 'timeattack'];
+const PLAY_MODES: readonly PlayMode[] = ['race', 'gp', 'timeattack', 'knockout'];
+let knockout: KnockoutState | null = null;
 /** Title play mode; not persisted. */
 let playMode: PlayMode = 'race';
 let cpuLevel: CpuLevel = loadCpuLevel();
@@ -283,7 +286,12 @@ function start(): void {
     gp = null;
     clearTimeAttack();
     inputSources = soloSources;
-    launch(createSoloRace(seed(), { trackId: course, laps: soloLaps, cpuLevel, racers: playerRacers() }));
+    if (playMode === 'knockout') {
+      const race = createKnockoutRace(seed(), { trackId: course, cpuLevel, racers: playerRacers() });
+      launch(race.state, race.ko);
+    } else {
+      launch(createSoloRace(seed(), { trackId: course, laps: soloLaps, cpuLevel, racers: playerRacers() }));
+    }
   }
 }
 
@@ -322,9 +330,10 @@ function gpNext(): void {
   launch(createSoloRace(seed(), { trackId, laps: gp.laps, cpuLevel: gp.cpuLevel, racers: playerRacers() }));
 }
 
-function launch(next: RaceState): void {
+function launch(next: RaceState, ko: KnockoutState | null = null): void {
+  knockout = ko;
   replayData = null;
-  if (mode !== 'solo') replayRecorder = null;
+  if (mode !== 'solo' || ko) replayRecorder = null;
   ui.setReplayAvailable(false);
   perf?.reset();
   state = next;
@@ -348,7 +357,7 @@ function launch(next: RaceState): void {
   usedAutoRun = mode === 'solo' && autoRun;
   ui.setPaused(false);
   ui.show('race');
-  ui.update(state);
+  ui.update(state, knockout);
   controls.reset();
   controls.setEnabled(true);
   // Unlock from the user's gesture; do not delay the simulation on audio permission.
@@ -384,6 +393,7 @@ function confirmLeave(value: boolean): void {
 }
 
 function title(): void {
+  knockout = null;
   replayData = replayRecorder = null;
   ui.setReplayAvailable(false);
   const wasOnline = mode !== 'solo';
@@ -443,8 +453,8 @@ function setPlayMode(next: PlayMode): void {
   playMode = next;
   for (const input of root.querySelectorAll<HTMLInputElement>('#mode-select input')) input.checked = input.value === next;
   ui.setPlayMode(next);
+  ui.setLaps(soloLaps, loadBest(course, getTrack(course).def.layoutVersion ?? 1, soloLaps));
   if (next === 'timeattack') showTimeAttackBest();
-  else ui.setLaps(soloLaps, loadBest(course, getTrack(course).def.layoutVersion ?? 1, soloLaps));
   showTitleTrack();
 }
 
@@ -470,6 +480,10 @@ function finish(): void {
   screen = 'results';
   controls.setEnabled(false);
   audio.finishRace();
+  if (knockout) {
+    ui.showResults(state, null, false, { knockout });
+    return;
+  }
   const time = state.karts.find((kart) => kart.id === localId)?.finishTime ?? null;
   if (recorder) {
     finishTimeAttack();
@@ -587,7 +601,9 @@ function rendererScreen(): 'title' | 'lobby' | 'race' | 'results' {
 }
 
 /** One fixed simulation tick; frame() and the debug advance() both go through here. */
-function stepOnce(inputs: InputFrame[]): void {
+function stepOnce(sample: (race: RaceState, id: number) => InputFrame): void {
+  if (knockout) return stepKnockoutRace(knockout, state, localId, sample);
+  const inputs = state.karts.map(kart => sample(state, kart.id));
   if (replayRecorder) {
     inputs[0] = recorder ? replayRecorder.pushQuantized(recorder.push(inputs[0])) : replayRecorder.push(inputs[0]);
   }
@@ -1039,9 +1055,8 @@ function frame(now: number): void {
     while (accumulator >= FIXED_DT && state.phase !== 'finished') {
       if (!stepped) { respawned = new Set(); ghostRespawned = false; stepped = true; }
       previous = captureRenderSnapshot(state);
-      const inputs: InputFrame[] = state.karts.map((kart) =>
-        mode === 'solo' && autoRun && kart.id === 0 ? getAIInput(state, kart.id) : inputSources[kart.id].sample(state, kart.id));
-      stepOnce(inputs);
+      stepOnce((race, id) =>
+        mode === 'solo' && autoRun && id === 0 ? getAIInput(race, id) : inputSources[id].sample(race, id));
       frameEvents.push(...state.events);
       for (const event of state.events) if (event.type === 'fall') respawned.add(event.kartId);
       audio.playEvents(state.events);
@@ -1050,7 +1065,7 @@ function frame(now: number): void {
     }
     if (stepped) respawnedFor = previous;
     audio.update(state);
-    ui.update(state);
+    ui.update(state, knockout);
     ui.setTaDelta(taDelta());
     if (state.phase === 'finished') finish();
   } else {
@@ -1071,7 +1086,7 @@ function frame(now: number): void {
     renderer.updateGhost(showGhost ? ghost!.state.karts[0]! : null, showGhost ? ghostPrevious?.karts[0] ?? null : null, drawAlpha, paused ? 0 : elapsed,
       ghostRespawned && respawnedFor === previous);
     renderer.update(state, previous, drawAlpha, paused ? 0 : elapsed, rendererScreen(),
-      respawnedFor === previous ? respawned : new Set(), frameEvents);
+      respawnedFor === previous ? respawned : new Set(), frameEvents, undefined, knockout?.alive);
   }
   frameId = requestAnimationFrame(frame);
 }
@@ -1188,11 +1203,11 @@ function createDebugBridge() {
     },
     advance(ticks: number, autopilot = false) {
       for (let i = 0; i < Math.min(ticks, 60 * 600) && state.phase !== 'finished'; i++) {
-        stepOnce(state.karts.map((kart) => autopilot || kart.id > 0 ? getAIInput(state, kart.id) : controls.sample(state, kart.id)));
+        stepOnce((race, id) => autopilot || id > 0 ? getAIInput(race, id) : controls.sample(race, id));
       }
       previous = captureRenderSnapshot(state);
       if (ghost) ghostPrevious = captureRenderSnapshot(ghost.state);
-      ui.update(state);
+      ui.update(state, knockout);
       if (state.phase === 'finished' && screen === 'race') finish();
     },
   };

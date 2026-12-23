@@ -89,14 +89,14 @@ h1 span { color: var(--lime); }
 .laps-options { display: flex; flex-wrap: wrap; gap: 6px; }
 .title-options { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .option-select .laps-options { flex-wrap: nowrap; }
-.option-select .mode-option, .option-select .cup-option, .option-select .cpu-option { flex: 1 0 auto; }
+.option-select :is(.mode-option, .knockout-option), .option-select .cup-option, .option-select .cpu-option { flex: 1 0 auto; }
 .option-select span { padding: 0 8px; white-space: nowrap; }
-.laps-option, .mode-option, .cup-option, .cpu-option { position: relative; flex: 1 0 44px; min-width: 44px; min-height: 44px; cursor: pointer; touch-action: manipulation; }
-.laps-option input, .mode-option input, .cup-option input, .cpu-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-.laps-option span, .mode-option span, .cup-option span, .cpu-option span { display: grid; place-items: center; min-height: 44px; border: 1px solid #ffffff60; border-radius: 5px; background: #173d35a6; font-size: 12px; font-weight: 800; }
-.laps-option input:hover + span, .mode-option input:hover + span, .cup-option input:hover + span, .cpu-option input:hover + span { background: #326957; }
-.laps-option input:checked + span, .mode-option input:checked + span, .cup-option input:checked + span, .cpu-option input:checked + span { background: var(--lime); border-color: var(--lime); color: var(--ink); }
-.laps-option input:focus-visible + span, .mode-option input:focus-visible + span, .cup-option input:focus-visible + span, .cpu-option input:focus-visible + span { outline: 3px solid var(--lime); outline-offset: 2px; }
+.laps-option, :is(.mode-option, .knockout-option), .cup-option, .cpu-option { position: relative; flex: 1 0 44px; min-width: 44px; min-height: 44px; cursor: pointer; touch-action: manipulation; }
+.laps-option input, :is(.mode-option, .knockout-option) input, .cup-option input, .cpu-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.laps-option span, :is(.mode-option, .knockout-option) span, .cup-option span, .cpu-option span { display: grid; place-items: center; min-height: 44px; border: 1px solid #ffffff60; border-radius: 5px; background: #173d35a6; font-size: 12px; font-weight: 800; }
+.laps-option input:hover + span, :is(.mode-option, .knockout-option) input:hover + span, .cup-option input:hover + span, .cpu-option input:hover + span { background: #326957; }
+.laps-option input:checked + span, :is(.mode-option, .knockout-option) input:checked + span, .cup-option input:checked + span, .cpu-option input:checked + span { background: var(--lime); border-color: var(--lime); color: var(--ink); }
+.laps-option input:focus-visible + span, :is(.mode-option, .knockout-option) input:focus-visible + span, .cup-option input:focus-visible + span, .cpu-option input:focus-visible + span { outline: 3px solid var(--lime); outline-offset: 2px; }
 .course-option { position: relative; display: block; }
 .course-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .course-option span { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid #ffffff60; border-radius: 5px; background: #173d35a6; font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; transition: background 150ms; }
@@ -640,4 +640,35 @@ h1 span { color: var(--lime); }
 @media (max-width: 700px) and (orientation: portrait) {
   .kart-class-select { max-width: 100%; margin-top: 10px; }
   .kart-class-option span { font-size: 10px; }
+}
+
+/* Knockout notices stay still so they remain readable even during boosts. */
+#mode-select .laps-options { flex-wrap: wrap; }
+#mode-select label span { padding-inline: 6px; }
+.knockout-rules, .knockout-hud { display: none; }
+[data-play-mode="knockout"] :is(#laps-select, .title-record, .finish-best) { display: none; }
+[data-play-mode="knockout"] .knockout-rules { display: block; margin-top: 12px; color: var(--lime); font-size: 13px; font-weight: 750; }
+[data-play-mode="knockout"] .knockout-hud {
+  position: absolute; top: 122px; left: 18px; display: flex; flex-wrap: wrap; gap: 6px;
+  font-size: 14px; font-weight: 850; font-variant-numeric: tabular-nums;
+}
+#knockout-alive, #knockout-danger:not(:empty), #knockout-banner:not(:empty) {
+  padding: 6px 10px; border-radius: 5px; background: var(--ink); color: var(--lime);
+}
+#knockout-danger:not(:empty) { background: #ffcd45; color: #17251f; }
+#knockout-banner:not(:empty) {
+  position: absolute; z-index: 5; left: 50%; transform: translateX(-50%); top: 19%;
+  background: var(--lime); color: var(--ink); font-size: 16px; font-weight: 900; white-space: nowrap; pointer-events: none;
+}
+[data-screen="results"] #knockout-banner:not(:empty) { top: 4px; }
+[data-play-mode="knockout"] .results-heading-row h2 { font-size: clamp(22px, 4vw, 40px); }
+[data-play-mode="knockout"] .result-laps { font-size: 12px; }
+@media (max-width: 700px) and (orientation: portrait) {
+  [data-play-mode="knockout"] .knockout-hud { left: 6px; top: 155px; font-size: 12px; }
+  [data-play-mode="knockout"] .race-notices { top: 232px; flex-wrap: wrap; }
+  #knockout-banner:not(:empty) { top: 190px; font-size: 14px; }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  [data-play-mode="knockout"] .knockout-hud { top: 82px; left: 8px; flex-direction: column; align-items: start; font-size: 12px; }
+  #knockout-banner:not(:empty) { top: 65px; font-size: 13px; }
 }
