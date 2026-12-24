@@ -1,15 +1,22 @@
 import { DEFAULT_KART_CUSTOM, KART_COLOR_PRESETS, KART_RIM_PRESETS, type KartCustomization } from '../render/kartCustom';
 import { KART_CLASSES, type KartClass } from '../sim/kartClasses';
-import { KART_CLASS_LABELS } from './badges';
+import { KART_CLASS_LABELS, kartClassBarsHtml } from './badges';
+import { icon } from './itemIcons';
 import './garage.css';
 
 type Palette = readonly { name: string; hex: number }[];
+
+const randomIcon = icon('<path d="M3 7h3c5 0 7 10 12 10h3M3 17h3c2 0 3.4-1.6 4.6-3.5M13.4 10.5C14.6 8.6 16 7 18 7h3m-3-3 3 3-3 3m0 4 3 3-3 3"/>');
+const resetIcon = icon('<path d="M4 10a8 8 0 1 1 1.7 7M4 4v6h6"/>');
+const confirmIcon = icon('<path d="m5 12.5 4.5 4.5L19 7.5"/>');
+
+const cssHex = (hex: number): string => `#${hex.toString(16).padStart(6, '0')}`;
 
 function swatches(key: 'color' | 'rimColor', label: string, palette: Palette): string {
   return `<fieldset><legend>${label} <span data-label="${key}"></span></legend>
     <div class="garage-swatches">${palette.map(({ name, hex }) =>
       `<button data-palette="${key}" data-hex="${hex}" title="${name}" aria-label="${name}"
-        style="--paint:#${hex.toString(16).padStart(6, '0')}"></button>`).join('')}</div></fieldset>`;
+        style="--paint:${cssHex(hex)}"></button>`).join('')}</div></fieldset>`;
 }
 
 function pick<T>(choices: readonly T[]): T {
@@ -27,9 +34,14 @@ export class GarageUI {
     panel.innerHTML = `
       <div class="garage-controls">
         <header><span class="flag-mark" aria-hidden="true"></span><h2 id="garage-title">ガレージ</h2></header>
+        <div class="garage-summary" role="group" aria-label="選択中のカスタム">
+          <span class="garage-chip garage-chip-number">No.<b data-summary="number"></b></span>
+          <span class="garage-chip"><i class="garage-dot" data-dot="color" aria-hidden="true"></i>ボディ <b data-summary="color"></b></span>
+          <span class="garage-chip"><i class="garage-dot garage-dot-rim" data-dot="rimColor" aria-hidden="true"></i>リム <b data-summary="rimColor"></b></span>
+        </div>
         <fieldset><legend>カートクラス</legend><div class="garage-classes">
           ${KART_CLASSES.map(id => `<button data-class="${id}">${KART_CLASS_LABELS[id]}</button>`).join('')}
-        </div></fieldset>
+        </div><div id="garage-class-bars" class="kart-class-bars" role="group" aria-label="カート性能"></div></fieldset>
         ${swatches('color', 'ボディカラー', KART_COLOR_PRESETS)}
         <div class="garage-number">
           <label for="garage-number">ゼッケン番号</label>
@@ -38,9 +50,9 @@ export class GarageUI {
           <button aria-label="番号を増やす">＋</button>
         </div>
         ${swatches('rimColor', 'ホイールアクセント', KART_RIM_PRESETS)}
-        <div class="garage-actions"><button>ランダム</button><button>初期値に戻す</button></div>
+        <div class="garage-actions"><button>${randomIcon}ランダム</button><button>${resetIcon}初期値に戻す</button></div>
       </div>
-      <footer><button class="primary-button">決定して戻る <kbd>Esc</kbd></button></footer>`;
+      <footer><button class="primary-button">${confirmIcon}決定して戻る <kbd>Esc</kbd></button></footer>`;
     root.append(panel);
     let custom = initial;
     let kartClass = initialClass;
@@ -48,15 +60,26 @@ export class GarageUI {
     const [minus, plus] = panel.querySelectorAll<HTMLButtonElement>('.garage-number button');
     const [random, reset] = panel.querySelectorAll<HTMLButtonElement>('.garage-actions button');
     const classes = panel.querySelectorAll<HTMLButtonElement>('[data-class]');
+    const bars = panel.querySelector<HTMLElement>('#garage-class-bars')!;
+    const number = panel.querySelector<HTMLElement>('[data-summary="number"]')!;
 
     function refresh() {
       classes.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.class === kartClass)));
+      if (bars.dataset.kartClass !== kartClass) {
+        bars.dataset.kartClass = kartClass;
+        bars.innerHTML = kartClassBarsHtml(kartClass);
+      }
+      number.textContent = String(custom.number);
       for (const key of ['color', 'rimColor'] as const) {
         const label = panel.querySelector(`[data-label="${key}"]`)!;
         panel.querySelectorAll<HTMLButtonElement>(`[data-palette="${key}"]`).forEach(button => {
           const selected = Number(button.dataset.hex) === custom[key];
           button.setAttribute('aria-pressed', String(selected));
-          if (selected) label.textContent = button.title;
+          if (selected) {
+            label.textContent = button.title;
+            panel.querySelector(`[data-summary="${key}"]`)!.textContent = button.title;
+            panel.querySelector<HTMLElement>(`[data-dot="${key}"]`)!.style.backgroundColor = cssHex(custom[key]);
+          }
         });
       }
       if (input.valueAsNumber !== custom.number) input.value = String(custom.number);

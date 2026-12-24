@@ -35,6 +35,7 @@ type Mode = 'solo' | 'host' | 'guest';
 const arrow = icon('<path d="M4 12h15M13 5l7 7-7 7"/>');
 const volume = icon('<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path class="sound-wave" d="M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/><path class="sound-cross" d="m16 9 6 6m0-6-6 6"/>');
 const pauseIcon = icon('<path d="M8 5v14M16 5v14"/>');
+const garageIcon = icon('<path d="M14.5 5.5a4 4 0 0 0-5.2 5.2L4 16v4h4l5.3-5.3a4 4 0 0 0 5.2-5.2l-2.8 2.8-3-.8-.8-3 2.6-3Z"/>');
 const driftIcon = icon('<path d="m7 3 8 5-4 5 6 4M7 21h10M4 8l4 2m-4 4 3 1"/>');
 
 /** B5 presentation timings (ms). */
@@ -42,6 +43,7 @@ export const COUNTDOWN_POP_MS = 280;
 export const GO_FLASH_MS = 160;
 export const FINISH_SLIDE_MS = 320;
 export const RESULT_ROW_STAGGER_MS = 70;
+export const POSITION_POP_MS = 180;
 
 export function ordinal(rank: number): string {
   const suffix = rank % 100 >= 11 && rank % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[rank % 10] ?? 'th';
@@ -140,6 +142,9 @@ export class GameUI {
   /** Running countdown / finish / row animations; cancelled if reduced motion turns on mid-run. */
   private motionAnims: Animation[] = [];
   private screenFlash: Animation | undefined;
+  /** Last local rank drawn in the HUD; undefined until the first frame of a race, so that frame never pops. */
+  private lastPosition?: number;
+  private positionAnim: Animation | undefined;
   private readonly reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
   /** Fired for the local kart only: one 'tick' per icon switch and one 'stop' when the item is revealed. */
   onRoulette: ((kind: 'tick' | 'stop') => void) | null = null;
@@ -164,37 +169,45 @@ export class GameUI {
           <h1 id="game-title">POCKET<br><span>CIRCUIT.</span></h1>
           <p class="title-tagline">曲がれ。風になれ。</p>
           <p class="title-description">丘を越えて、カーブを抜けて。<br>7台のライバルと、小さな冒険。</p>
-          <button id="start-race" class="primary-button start-button" type="button"><span>レースをはじめる</span>${arrow}</button>
-          <form id="friend-ghost" class="challenge-panel">
-            <label for="ghost-code">フレンドのゴースト対戦</label>
-            <div class="ghost-controls">
-              <input id="ghost-code" aria-describedby="ghost-status" placeholder="コードまたは共有URL" autocomplete="off" spellcheck="false">
-              <button id="import-ghost" type="submit">読込</button>
-              <button id="clear-ghost" type="button" hidden>クリア</button>
+          <div class="title-cta-row">
+            <button id="start-race" class="primary-button start-button" type="button"><span>レースをはじめる</span>${arrow}</button>
+            <button id="open-garage" type="button" class="utility-button garage-button">${garageIcon}<span>ガレージ</span></button>
+          </div>
+          <div class="title-setup-card">
+            <fieldset id="kart-class-select" class="kart-class-select"><legend>KART</legend><div class="kart-class-options">${kartClassOptions}</div><div id="kart-class-bars" class="kart-class-bars" data-kart-class="balanced" aria-label="カート性能">${kartClassBarsHtml('balanced')}</div></fieldset>
+            <div class="title-drive-settings">
+              <fieldset id="race-variant" class="kart-class-select">
+                <legend>ソロ設定</legend>
+                <div class="kart-class-options">
+                  ${radio('variant-option', 'speed-class', '150cc', '150cc', true)}
+                  ${radio('variant-option', 'speed-class', '200cc', '200cc', false)}
+                  <label class="variant-option"><input id="mirrored" type="checkbox" role="switch"><span>ミラー</span></label>
+                </div>
+              </fieldset>
+              <label class="sens-setting touch-only"><span class="sens-name">ステア感度</span><input id="sens-title" class="sens-slider" type="range" min="1" max="5" step="1" value="3" aria-label="ステア感度（左: ゆるやか、右: 敏感）"><output class="sens-value">3</output></label>
+              <label class="assist-setting"><span>ハンドルアシスト</span><input id="assist-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
+              <label class="assist-setting"><span>自動アクセル</span><input id="auto-accel-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
+              <label class="assist-setting solo-only"><span>オートラン（AI運転）</span><input id="autorun-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
             </div>
-            <p id="ghost-status" role="status"></p>
-            <strong id="ghost-opponent"></strong>
-          </form>
-          <section id="daily-challenge" class="challenge-panel" aria-labelledby="daily-title">
-            <div><strong id="daily-title">本日のデイリーチャレンジ</strong> <time id="daily-date"></time>
-              <p id="daily-course"></p><p id="daily-best"></p>
-            </div>
-            <button type="button" id="start-daily" aria-describedby="daily-course">挑戦する</button>
-          </section>
-          <button id="open-garage" type="button" class="utility-button">ガレージ</button>
-          <fieldset id="kart-class-select" class="kart-class-select"><legend>KART</legend><div class="kart-class-options">${kartClassOptions}</div><div id="kart-class-bars" class="kart-class-bars" data-kart-class="balanced" aria-label="カート性能">${kartClassBarsHtml('balanced')}</div></fieldset>
-          <fieldset id="race-variant" class="kart-class-select">
-            <legend>ソロ設定</legend>
-            <div class="kart-class-options">
-              ${radio('variant-option', 'speed-class', '150cc', '150cc', true)}
-              ${radio('variant-option', 'speed-class', '200cc', '200cc', false)}
-              <label class="variant-option"><input id="mirrored" type="checkbox" role="switch"><span>ミラー</span></label>
-            </div>
-          </fieldset>
-          <label class="sens-setting touch-only"><span class="sens-name">ステア感度</span><input id="sens-title" class="sens-slider" type="range" min="1" max="5" step="1" value="3" aria-label="ステア感度（左: ゆるやか、右: 敏感）"><output class="sens-value">3</output></label>
-          <label class="assist-setting"><span>ハンドルアシスト</span><input id="assist-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
-          <label class="assist-setting"><span>自動アクセル</span><input id="auto-accel-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
-          <label class="assist-setting solo-only"><span>オートラン（AI運転）</span><input id="autorun-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
+          </div>
+          <div class="title-challenges">
+            <form id="friend-ghost" class="challenge-panel">
+              <label for="ghost-code">フレンドのゴースト対戦</label>
+              <div class="ghost-controls">
+                <input id="ghost-code" aria-describedby="ghost-status" placeholder="コードまたは共有URL" autocomplete="off" spellcheck="false">
+                <button id="import-ghost" type="submit">読込</button>
+                <button id="clear-ghost" type="button" hidden>クリア</button>
+              </div>
+              <p id="ghost-status" role="status"></p>
+              <strong id="ghost-opponent"></strong>
+            </form>
+            <section id="daily-challenge" class="challenge-panel" aria-labelledby="daily-title">
+              <div><strong id="daily-title">本日のデイリーチャレンジ</strong> <time id="daily-date"></time>
+                <p id="daily-course"></p><p id="daily-best"></p>
+              </div>
+              <button type="button" id="start-daily" aria-describedby="daily-course">挑戦する</button>
+            </section>
+          </div>
           <p class="knockout-rules">サバイバル（最大${KNOCKOUT_LAPS}周） · 毎周、最下位が脱落</p>
           <div class="title-record"><span>PERSONAL BEST</span><strong id="title-best">まだ記録はありません</strong></div>
         </div>
@@ -224,7 +237,7 @@ export class GameUI {
         <p id="ta-delta" class="ta-delta" role="status" aria-label="ゴーストとの差" hidden></p>
         <p id="rear-threat" class="rear-threat-badge" role="status" hidden></p>
         <p id="item-announce" class="item-announce" role="status" aria-live="polite"></p>
-        <div class="speed-display"><strong id="speed-value">0</strong><span>km/h</span><div id="drift-meter" class="drift-meter" data-stage="0"><div class="drift-meter-label"><span id="drift-label">MINI TURBO</span><span class="drift-levels">Ⅰ / Ⅱ</span></div><div class="drift-track"><div id="drift-fill" class="drift-fill"></div><i class="drift-threshold"></i></div></div></div>
+        <div id="speed-display" class="speed-display" data-boosting="false"><strong id="speed-value">0</strong><span>km/h</span><div id="drift-meter" class="drift-meter" data-stage="0"><div class="drift-meter-label"><span id="drift-label">MINI TURBO</span><span class="drift-levels">Ⅰ / Ⅱ</span></div><div class="drift-track"><div id="drift-fill" class="drift-fill"></div><i class="drift-threshold"></i></div></div></div>
         <div class="minimap"><span class="map-heading"><span id="minimap-course">${initialCourse}</span><b id="speed-badge" hidden>200cc</b><b id="mirror-badge" hidden>MIRROR</b></span><canvas id="minimap-canvas" width="360" height="256" aria-label="コース全体図。明るい枠のマーカーがあなたです。"></canvas><span class="map-you"><i></i>YOU</span></div>
         <div class="touch-controls" aria-label="タッチ操作">
           <div class="steering-area"><button id="auto-accelerate" class="auto-button" type="button" aria-pressed="false"><span class="auto-indicator"></span>自動アクセル</button><div id="steering-pad" class="steering-pad" aria-label="左右にドラッグしてハンドル操作"><span class="steering-label">STEER</span><span class="steering-arrow left">‹</span><span class="steering-arrow right">›</span><div id="steering-knob" class="steering-knob"><span></span></div></div></div>
@@ -283,6 +296,8 @@ export class GameUI {
   private stopMotion(): void {
     this.screenFlash?.cancel();
     this.screenFlash = undefined;
+    this.positionAnim?.cancel();
+    this.positionAnim = undefined;
     for (const anim of [...(this.motionAnims ?? []), ...this.settleAnims]) anim.cancel();
     this.motionAnims = [];
     this.settleAnims = [];
@@ -366,6 +381,7 @@ export class GameUI {
     this.setPaused(false);
     if (screen === 'race') {
       this.lastItem = undefined;
+      this.resetPosition();
       this.lastMapTick = -1;
       this.resetRoulette();
       this.get('countdown-display').dataset.count = '';
@@ -443,7 +459,7 @@ export class GameUI {
     const key = `${threat.kind}:${urgent}:${threat.direction}`;
     if (key === this.lastThreatKey) return;
     this.lastThreatKey = key;
-    badge.textContent = `⚠ ${rearThreatLabel(threat.kind)}${threat.direction}`;
+    badge.textContent = `${rearThreatLabel(threat.kind)}${threat.direction}`;
     badge.classList.toggle('is-urgent', urgent);
   }
 
@@ -451,6 +467,7 @@ export class GameUI {
     this.localKartId = localKartId;
     this.lastItem = undefined;
     this.lastMapTick = -1;
+    this.resetPosition();
     this.resetRoulette();
     this.root.dataset.mode = mode;
     const online = mode !== 'solo';
@@ -640,13 +657,31 @@ export class GameUI {
   private updateKnockout(ko: KnockoutState, state: RaceState): void {
     this.text('knockout-alive', `生存 ${ko.alive.size}/${state.karts.length}`);
     const danger = state.phase === 'racing' && isDangerZone(ko, state, this.localKartId);
-    this.text('knockout-danger', danger ? '⚠ 最下位・脱落圏' : '');
+    this.text('knockout-danger', danger ? '最下位・脱落圏' : '');
     const event = ko.latestEvent;
     if (!event || event.lap === this.announcedLap) return;
     this.announcedLap = event.lap;
     this.text('knockout-banner', `LAP ${event.lap} 脱落: ${event.name}`);
     window.clearTimeout(this.knockoutTimer);
     this.knockoutTimer = window.setTimeout(() => this.text('knockout-banner', ''), 3000);
+  }
+
+  private resetPosition(): void {
+    this.positionAnim?.cancel();
+    this.positionAnim = undefined;
+    this.lastPosition = undefined;
+  }
+
+  /** Marks the leader and pops the rank once per change; nothing is written while the rank holds. */
+  private updatePosition(position: number): void {
+    if (this.lastPosition === position) return;
+    const changed = this.lastPosition !== undefined;
+    this.lastPosition = position;
+    const value = this.get('position-value');
+    value.dataset.leader = String(position === 1);
+    if (!changed || (this.reducedMotion?.matches ?? false)) return;
+    this.positionAnim?.cancel();
+    this.positionAnim = value.animate?.([{ transform: 'scale(1.18)' }, { transform: 'scale(1)' }], { duration: POSITION_POP_MS, easing: 'ease-out' });
   }
 
   private driftFill?: number;
@@ -671,6 +706,7 @@ export class GameUI {
     const position = ko?.finished && ko.latestEvent?.kartId === player.id
       ? ko.latestEvent.rank : getRank(active, this.localKartId);
     this.text('position-value', String(position));
+    this.updatePosition(position);
     this.text('position-total', `/ ${Math.max(active.karts.length, position)}`);
     this.text('lap-value', String(Math.min(state.laps, player.lap + 1)));
     this.text('lap-total', ` / ${state.laps}`);
@@ -705,6 +741,9 @@ export class GameUI {
     this.text('race-status', player.spinTime > 0 ? 'SPIN!' : this.rocketStart ? 'ROCKET START!' : 'DASH!');
     const statusType = player.spinTime > 0 ? 'spin' : 'boost';
     if (status.dataset.type !== statusType) status.dataset.type = statusType;
+    const speedPanel = this.get('speed-display');
+    const boostState = String(boosting);
+    if (speedPanel.dataset.boosting !== boostState) speedPanel.dataset.boosting = boostState;
 
     const stage = player.driftTime >= 1.5 ? 2 : player.driftTime >= 0.65 ? 1 : 0;
     const meter = this.get('drift-meter');

@@ -18,7 +18,7 @@ vi.mock('../sim/tracks', async importOriginal => {
 const confetti = vi.hoisted(() => ({ start: vi.fn(() => vi.fn()) }));
 vi.mock('./confetti', () => ({ startConfetti: confetti.start }));
 
-import { COUNTDOWN_POP_MS, FINISH_SLIDE_MS, GO_FLASH_MS, RESULT_ROW_STAGGER_MS, courseNumber, courseOptions, cpuOptions, cupLabel, cupOptions, formatPreciseTime, GameUI, modeOptions } from './GameUI';
+import { COUNTDOWN_POP_MS, FINISH_SLIDE_MS, GO_FLASH_MS, POSITION_POP_MS, RESULT_ROW_STAGGER_MS, courseNumber, courseOptions, cpuOptions, cupLabel, cupOptions, formatPreciseTime, GameUI, modeOptions } from './GameUI';
 import { evaluateTaMedal, medalTargets } from '../gp/medals';
 import { kartClassOptions } from './badges';
 import { CUPS } from '../gp/grandPrix';
@@ -599,7 +599,7 @@ describe('GameUI B5 presentation', () => {
     game.setPlayMode('knockout');
     game.update(state, ko);
     expect(any['knockout-alive'].textContent).toBe('生存 8/8');
-    expect(any['knockout-danger'].textContent).toBe('⚠ 最下位・脱落圏');
+    expect(any['knockout-danger'].textContent).toBe('最下位・脱落圏');
     state.karts.slice(0, 7).forEach(kart => kart.lap = 1);
     state.karts[0].lapProgress = 40;
     state.karts[0].startedLap = true;
@@ -918,5 +918,93 @@ describe('pause quality selector', () => {
     expect(dialog).toMatch(/<option value="auto">自動<\/option><option value="high">高画質<\/option><option value="low">軽量<\/option>/);
     expect(dialog!.indexOf('id="quality-pause"')).toBeLessThan(dialog!.indexOf('id="resume-race"'));
     expect(root.innerHTML.match(/id="quality-pause"/g)).toHaveLength(1);
+  });
+});
+
+describe('GameUI instrument cluster', () => {
+  type Panel = FakeEl & { animate: ReturnType<typeof vi.fn>; disabled: boolean };
+  function cluster(reduced = false) {
+    tracks.current = loopTrack();
+    const { ui, refs } = fakeUi();
+    const cancel = vi.fn();
+    const make = () => ({ ...fakeEl(), animate: vi.fn(() => ({ cancel })), disabled: false,
+      classList: { toggle: () => undefined, remove: () => undefined }, setAttribute: () => undefined, dispatchEvent: () => true });
+    const any = new Proxy(refs as Record<string, unknown>, { get: (target, key: string) => (target[key] ??= make()) }) as Record<string, Panel>;
+    Object.assign(ui, { refs: any, roulette: createRouletteView(), lastItem: undefined, reducedMotion: { matches: reduced }, onRoulette: null,
+      settleAnims: [], inkMounted: true, lastMapTick: 0, drawMap: () => undefined });
+    const state = createRace(1, { karts: 2, itemBoxes: false });
+    state.phase = 'racing';
+    state.time = 5;
+    const [me, rival] = [state.karts[0]!, state.karts[1]!];
+    const lead = (mine: boolean) => { me.trackDistance = mine ? 200 : 100; rival.trackDistance = mine ? 100 : 200;
+      me.lapProgress = me.trackDistance; rival.lapProgress = rival.trackDistance; };
+    const update = () => (ui as unknown as { update(s: unknown): void }).update(state);
+    return { ui: ui as unknown as GameUI, any, state, me, lead, update, cancel };
+  }
+
+  it('marks the leader and pops the rank for 180 ms only when the rank changes', () => {
+    const { any, lead, update } = cluster();
+    lead(false);
+    update();
+    update();
+    const value = any['position-value']!;
+    expect([value.textContent, value.dataset.leader, value.animate.mock.calls.length]).toEqual(['2', 'false', 0]);
+    lead(true);
+    update();
+    update();
+    expect([value.textContent, value.dataset.leader, value.animate.mock.calls.length]).toEqual(['1', 'true', 1]);
+    expect(value.animate).toHaveBeenCalledWith([{ transform: 'scale(1.18)' }, { transform: 'scale(1)' }],
+      expect.objectContaining({ duration: POSITION_POP_MS }));
+    expect(POSITION_POP_MS).toBe(180);
+  });
+
+  it('keeps the leader mark but does not pop under reduced motion', () => {
+    const { any, lead, update } = cluster(true);
+    lead(false);
+    update();
+    lead(true);
+    update();
+    expect(any['position-value']!.dataset.leader).toBe('true');
+    expect(any['position-value']!.animate).not.toHaveBeenCalled();
+  });
+
+  it('flags the speed plate while boosting and writes the attribute only on change', () => {
+    const { any, me, update } = cluster();
+    const writes: string[] = [];
+    const data: Record<string, string> = {};
+    any['speed-display']!.dataset = new Proxy(data, { set: (target, key: string, next: string) => {
+      writes.push(next); target[key] = next; return true;
+    } });
+    update();
+    update();
+    me.boostTime = 0.5;
+    update();
+    update();
+    me.boostTime = 0;
+    update();
+    expect(writes).toEqual(['false', 'true', 'false']);
+  });
+
+  it('groups the title actions and settings without dropping ids, and ships no emoji', () => {
+    vi.stubGlobal('Path2D', class {});
+    vi.stubGlobal('window', { dispatchEvent: () => true });
+    vi.stubGlobal('requestAnimationFrame', vi.fn());
+    const element = () => ({ ...fakeEl(), style: {}, getContext: () => null, addEventListener: () => undefined,
+      setAttribute: () => undefined, focus: () => undefined, classList: { toggle: () => undefined, remove: () => undefined } });
+    const found: Record<string, unknown> = {};
+    const root = { innerHTML: '', dataset: {} as Record<string, string>, classList: { toggle: () => undefined },
+      addEventListener: () => undefined, querySelector: (selector: string) => (found[selector] ??= element()) };
+    new GameUI(root as unknown as HTMLElement, 0);
+    const html = root.innerHTML;
+    const between = (from: string, to: string) => html.slice(html.indexOf(from), html.indexOf(to));
+    const cta = between('class="title-cta-row"', 'class="title-setup-card"');
+    expect(cta).toContain('id="start-race"');
+    expect(cta).toMatch(/id="open-garage"[^>]*><svg[\s\S]*ガレージ/);
+    const card = between('class="title-setup-card"', 'class="title-challenges"');
+    for (const id of ['kart-class-select', 'kart-class-bars', 'race-variant', 'mirrored', 'sens-title', 'assist-title', 'auto-accel-title', 'autorun-title']) {
+      expect(card).toContain(`id="${id}"`);
+    }
+    expect(html).toContain('id="speed-display"');
+    expect(html).not.toMatch(/\p{Extended_Pictographic}/u);
   });
 });

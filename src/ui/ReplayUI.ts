@@ -2,12 +2,19 @@ import type { ReplayCameraMode } from '../render/replayCamera';
 import type { ReplayPlayer } from '../replay/replay';
 import { FIXED_DT } from '../sim';
 import { formatTime } from './GameUI';
+import { icon } from './itemIcons';
 import './replay.css';
 
 const cameras = [
   ['chase', 'チェイス'], ['tv', 'TV'], ['onboard', 'オンボード'], ['heli', 'ヘリ'],
 ] as const;
 const speeds = [0.25, 0.5, 1, 2];
+const playIcon = icon('<path d="M8 5.5v13l10.5-6.5L8 5.5Z"/>');
+const pauseIcon = icon('<path d="M8 5v14M16 5v14"/>');
+const againIcon = icon('<path d="M4 10a8 8 0 1 1 1.7 7M4 4v6h6"/>');
+const cameraIcon = icon('<path d="M4 8h3l2-3h6l2 3h3v11H4V8Z"/><circle cx="12" cy="13" r="3.5"/>');
+const viewIcon = icon('<path d="M3 7h12v10H3V7Zm12 4 6-3.5v9L15 13"/>');
+const hudIcon = icon('<path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6ZM4 20 20 4"/>');
 
 interface Actions {
   seek(tick: number): void;
@@ -23,6 +30,7 @@ export class ReplayUI {
   private camera = 0;
   private speedIndex = 2;
   private timeout?: number;
+  private playMarkup = '';
   paused = false;
   focusKartId = 0;
 
@@ -48,9 +56,9 @@ export class ReplayUI {
         </div>
         <div class="replay-tools">
           <button id="replay-speed" title="再生速度"></button>
-          <button id="replay-camera" aria-keyshortcuts="C" title="カメラ切替 (C)"></button>
-          <button id="replay-hud" aria-keyshortcuts="H" title="HUDを隠す (H) · タップで再表示">HUD OFF</button>
-          <button id="replay-photo" aria-keyshortcuts="P" title="PNGで撮影 (P)">📷 撮影</button>
+          <button id="replay-camera" aria-keyshortcuts="C" title="カメラ切替 (C)">${viewIcon}<span id="replay-camera-label"></span></button>
+          <button id="replay-hud" aria-keyshortcuts="H" title="HUDを隠す (H) · タップで再表示">${hudIcon}HUD OFF</button>
+          <button id="replay-photo" aria-keyshortcuts="P" title="PNGで撮影 (P)">${cameraIcon}撮影</button>
           <button id="replay-exit" aria-keyshortcuts="Escape" title="リザルトへ戻る (Esc)">リザルトへ</button>
         </div>
       </div>
@@ -117,7 +125,7 @@ export class ReplayUI {
     const camera = cameras[this.camera][1];
     this.get('name').textContent = this.player.state.karts[this.focusKartId].name;
     this.get('info').textContent = camera + ' · ' + this.speed + 'x';
-    this.get('camera').textContent = camera;
+    this.get('camera-label').textContent = camera;
     this.get('camera').setAttribute('aria-label', 'カメラ切替 現在 ' + camera);
     this.get('speed').textContent = this.speed + 'x';
     this.get('speed').setAttribute('aria-label', '再生速度 ' + this.speed + '倍');
@@ -131,7 +139,10 @@ export class ReplayUI {
 
   private setPaused(paused: boolean): void {
     this.paused = paused;
-    this.play.textContent = this.player.finished ? 'もう一度' : paused ? '再生' : '一時停止';
+    const [art, label] = this.player.finished ? [againIcon, 'もう一度'] : paused ? [playIcon, '再生'] : [pauseIcon, '一時停止'];
+    const html = `${art}<span>${label}</span>`;
+    // updateTime() calls this every frame once finished; rewrite the button only when the state changes.
+    if (this.playMarkup !== html) this.play.innerHTML = this.playMarkup = html;
   }
 
   updateTime(): void {
