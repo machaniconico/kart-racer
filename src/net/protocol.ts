@@ -4,7 +4,7 @@ import type { RosterPlayer } from './session';
 export type { InputFrame, RaceEvent, RaceState } from '../sim/types';
 export type { RosterPlayer } from './session';
 
-export const PROTOCOL_VERSION = 21;
+export const PROTOCOL_VERSION = 22;
 export const ROOM_PREFIX = `pcircuit-v${PROTOCOL_VERSION}-`;
 // Kept local: the net core may only type-import from sim (sim/types CPU_LEVELS is the source of truth).
 const CPU_LEVELS: readonly CpuLevel[] = ['easy', 'normal', 'hard'];
@@ -91,7 +91,7 @@ const itemTypes = ['dash', 'trap', 'bolt', 'seeker', 'skycomet', 'tripleDash', '
 export const PROTOCOL_TRACK_IDS: readonly TrackId[] = [
   'meadow', 'canyon', 'snowpeak', 'neon', 'harbor', 'forest', 'volcano', 'skyline',
   'dunes', 'garden', 'speedway', 'bayou', 'cavern', 'temple', 'serpentine', 'lunar',
-  'summit', 'chasm', 'velodrome', 'spire', 'aqueduct',
+  'summit', 'chasm', 'velodrome', 'spire', 'aqueduct', 'aurora',
 ];
 const poseFields = ['x', 'y', 'z', 'heading'];
 const kartNumbers = [...poseFields, 'speed', 'steer', 'trackDistance', 'lateralOffset',

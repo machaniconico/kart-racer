@@ -15,7 +15,7 @@ export function anchors(
   side: number,
   setback: number | ((index: number) => number),
   scale = 1,
-  material = finish(),
+  material: THREE.Material = finish(),
   yaw = 0,
   alternateSides = false
 ) {

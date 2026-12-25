@@ -1096,3 +1096,19 @@ export function oliveGrove() {
     parts.push(box(1.53, 1.3 - i * 0.14, 0.8, i * 1.56 - 2.34, 0.1, -2, i % 2 ? 0xc4a471 : 0xb99662));
   return bakeGeometry(parts);
 }
+
+/** Fold a ribbon along the road, fading each ray into the sky at both ends. */
+export function auroraCurtain() {
+  const ribbon = new THREE.PlaneGeometry(36, 54, 24, 3);
+  const position = ribbon.getAttribute('position');
+  const colors: number[] = [];
+  for (let i = 0; i < position.count; i++) {
+    const z = position.getX(i), v = position.getY(i) / 54 + 0.5;
+    const fold = Math.sin(z * 0.28);
+    position.setXYZ(i, 4 * fold + v * 3, 28 + 6 * fold + v * (54 + 9 * Math.sin(z * 0.27)), z);
+    const alpha = Math.sin(Math.PI * v) * Math.cos(z * Math.PI / 36) ** 2;
+    colors.push(1, 1, 1, alpha * (0.6 + 0.3 * Math.sin(z * 1.1)));
+  }
+  ribbon.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
+  return ribbon;
+}

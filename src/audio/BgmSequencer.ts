@@ -40,7 +40,7 @@ const PRESETS = {
 const TRACK_STYLE: Readonly<Record<TrackId, keyof typeof PRESETS>> = {
   meadow: 'bright', harbor: 'bright', forest: 'bright', garden: 'bright', aqueduct: 'bright',
   canyon: 'desert', dunes: 'desert', temple: 'desert', volcano: 'extreme',
-  neon: 'cyber', skyline: 'cyber', speedway: 'cyber', lunar: 'cyber',
+  aurora: 'cyber', neon: 'cyber', skyline: 'cyber', speedway: 'cyber', lunar: 'cyber',
   snowpeak: 'snow', cavern: 'snow', bayou: 'snow', serpentine: 'snow',
   summit: 'extreme', chasm: 'extreme', velodrome: 'extreme', spire: 'extreme',
 };

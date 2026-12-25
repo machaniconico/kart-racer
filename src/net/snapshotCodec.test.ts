@@ -708,6 +708,7 @@ describe('protocol layout fingerprint', () => {
       19: 'aa03c454',
       20: 'aa03c454',
       21: '7e324022',
+      22: '7e324022',
     };
     expect(SNAPSHOT_LAYOUT.slice(0, 2)).toEqual([KART_EFFECT_LAYOUT, ENTITY_KINDS]);
     expect(fingerprint(SNAPSHOT_LAYOUT)).toBe(LAYOUT_FINGERPRINT);
@@ -752,16 +753,15 @@ describe('protocol layout fingerprint', () => {
     pinned[19] = 1025770887;
     pinned[20] = 1018693773; // M12-32: measured with the completed AQUEDUCT definition.
     pinned[21] = 3518264304; // Includes CourseTraits.
+    pinned[22] = 694804409;
     const legacy = definitions.map(({ traits: _traits, ...def }) => def);
     // Traits are part of the v21 handshake; historical pins still protect legacy geometry and physics.
     expect(Number.parseInt(fingerprint(legacy.slice(0, 20)), 16)).toBe(pinned[19]);
-    expect(Number.parseInt(fingerprint(legacy), 16)).toBe(pinned[20]);
+    expect(Number.parseInt(fingerprint(legacy.slice(0, 21)), 16)).toBe(pinned[20]);
     expect(COURSE_FINGERPRINT).toBe(Number.parseInt(fingerprint(definitions), 16));
-    if (pinned[PROTOCOL_VERSION] === undefined) expect(scaffoldIds()).toEqual(['aqueduct']);
-    else {
-      expect(scaffoldIds()).toEqual([]);
-      expect(COURSE_FINGERPRINT).toBe(pinned[PROTOCOL_VERSION]);
-    }
+    expect(Number.parseInt(fingerprint(definitions.slice(0, 21)), 16)).toBe(pinned[21]);
+    expect(scaffoldIds()).toEqual([]);
+    expect(COURSE_FINGERPRINT).toBe(pinned[PROTOCOL_VERSION]);
     expect(fingerprint(definitions.map((def, index) => index === 0 ? { ...def, roadHalfWidth: 8 } : def)))
       .not.toBe(fingerprint(definitions));
   });

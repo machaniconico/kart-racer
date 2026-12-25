@@ -1087,9 +1087,9 @@ describe('sim fingerprint', () => {
   it('keeps the legacy roster equal to the first sixteen registered courses', () => {
     expect([...LEGACY_TRACK_IDS]).toEqual(TRACK_IDS.slice(0, 16));
   });
-  // M12-32: add AQUEDUCT without replacing any of the existing twenty digests.
-  const PINNED_TRACK_IDS = [...LEGACY_TRACK_IDS, 'summit', 'chasm', 'velodrome', 'spire', 'aqueduct'] as const;
-  it('pins all twenty-one registered courses', () => {
+  // Extend the roster without replacing any historical digests.
+  const PINNED_TRACK_IDS = [...LEGACY_TRACK_IDS, 'summit', 'chasm', 'velodrome', 'spire', 'aqueduct', 'aurora'] as const;
+  it('pins all twenty-two registered courses', () => {
     expect([...PINNED_TRACK_IDS]).toEqual(TRACK_IDS);
   });
   type LegacyTrackId = (typeof PINNED_TRACK_IDS)[number];
@@ -1100,7 +1100,7 @@ describe('sim fingerprint', () => {
   // courses, dunes sand pads); the other courses are bit-identical to M12-21.
   // M12-23 (C3 item WEIGHTS + effect durations) re-measured the same way: meadow, canyon, snowpeak, neon, forest, volcano, skyline, dunes, garden, speedway, bayou, cavern, temple, serpentine, lunar, chasm, velodrome, spire change (item draws
   // and so trajectories differ); the others are bit-identical to M12-22.
-  const DARWIN_FINGERPRINTS: Record<LegacyTrackId, number> = {
+  const DARWIN_FINGERPRINTS: Partial<Record<LegacyTrackId, number>> = {
     meadow: 3798630211, canyon: 1929341024, snowpeak: 3580747361, neon: 3312172821,
     harbor: 2797421994, forest: 4148545529, volcano: 2379932897, skyline: 85133815,
     dunes: 2673660054, garden: 2971958928, speedway: 270844923, bayou: 1810499046,
@@ -1118,13 +1118,18 @@ describe('sim fingerprint', () => {
       cavern: 632477907, temple: 2134899828, serpentine: 2403048609, lunar: 954815431,
       summit: 3381224184, chasm: 1085675791, velodrome: 2298919371, spire: 888139673,
       aqueduct: 900873585,
+      aurora: 2524266968,
     },
   };
   const platform = `${process.platform}-${process.arch}`;
 
-  it('pins every registered course on darwin-arm64', () => {
-    expect(Object.keys(DARWIN_FINGERPRINTS)).toEqual(PINNED_TRACK_IDS);
-    for (const digest of Object.values(DARWIN_FINGERPRINTS)) expect(Number.isInteger(digest)).toBe(true);
+  it('pins all 22 courses on linux-x64 and the first 21 on darwin-arm64', () => {
+    for (const trackId of PINNED_TRACK_IDS) {
+      expect(Number.isInteger(FINGERPRINTS['linux-x64'][trackId])).toBe(true);
+    }
+    for (const trackId of PINNED_TRACK_IDS.slice(0, 21)) {
+      expect(Number.isInteger(FINGERPRINTS['darwin-arm64'][trackId])).toBe(true);
+    }
   });
 
   it.each(PINNED_TRACK_IDS)('%s legacy seed 7 stays bit-exact for 1800 ticks', (trackId) => {

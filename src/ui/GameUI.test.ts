@@ -3,7 +3,7 @@ import type { Track } from '../sim/types';
 
 const tracks = vi.hoisted(() => ({
   current: { def: { name: 'Init' } } as unknown,
-  // While GameUI is imported, getTrack answers per course so the title's course options see 21 distinct names.
+  // While GameUI is imported, getTrack answers per course so the title's course options see 22 distinct names.
   names: null as Record<string, string> | null,
 }));
 vi.mock('../sim/tracks', async importOriginal => {
@@ -95,18 +95,19 @@ function upperPaths(decks: Track['def']['decks']): string[] {
 }
 
 describe('GameUI title course options', () => {
-  it('renders all 21 courses labelled 01 to 21 with their definition names', () => {
+  it('renders all 22 courses labelled 01 to 22 with their definition names', () => {
     const ids = Object.keys(courseNames);
-    expect(ids).toHaveLength(21);
+    expect(ids).toHaveLength(22);
     const labels = [...courseOptions.matchAll(/aria-label="([^"]*)"/g)].map(match => match[1]);
     expect(labels).toEqual(ids.map((id, index) => `${String(index + 1).padStart(2, '0')} ${courseNames[id]}`));
     expect(labels[7]).toBe('08 STRATOS CITY');
     expect(labels[15]).toBe('16 LUNAR BASIN');
     expect(labels[19]).toBe('20 SKY SPIRE');
     expect(labels[20]).toBe('21 AQUEDUCT');
+    expect(labels[21]).toBe('22 AURORA BRIDGE');
     expect(ids.map(courseNumber)).toEqual([
       '01', '02', '03', '04', '05', '06', '07', '08',
-      '09', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21',
+      '09', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22',
     ]);
   });
 });
@@ -261,7 +262,7 @@ describe('GameUI title mode / cup / cpu options', () => {
     expect(labelsOf(modeOptions)).toEqual(['レース', 'グランプリ', 'タイムアタック']);
     expect(valuesOf(cupOptions)).toEqual(CUPS.map(cup => cup.id));
     expect(labelsOf(cupOptions)).toEqual([
-      'SUNRISE CUP 01–04', 'HORIZON CUP 05–08', 'ZENITH CUP 09–12', 'ECLIPSE CUP 13–16', 'EXTREME CUP 17–21',
+      'SUNRISE CUP 01–04', 'HORIZON CUP 05–08', 'ZENITH CUP 09–12', 'ECLIPSE CUP 13–16', 'EXTREME CUP 17–22',
     ]);
     expect(valuesOf(cpuOptions)).toEqual(['easy', 'normal', 'hard']);
     expect(labelsOf(cpuOptions)).toEqual(['やさしい', 'ふつう', 'つよい']);
@@ -366,7 +367,7 @@ describe('GameUI play modes', () => {
     expect(refs['course-name'].textContent).toBe('ECLIPSE CUP · 4 RACES');
     ui.setCup('extreme');
     expect(refs['cup-select'].inputs.map(input => input.checked)).toEqual([false, false, false, false, true]);
-    expect(refs['course-name'].textContent).toBe('EXTREME CUP · 5 RACES');
+    expect(refs['course-name'].textContent).toBe('EXTREME CUP · 6 RACES');
     ui.setPlayMode('timeattack');
     expect([refs['cup-select'].hidden, refs['course-select'].hidden, refs['cpu-select'].hidden, refs['position-group'].hidden])
       .toEqual([true, false, true, true]);

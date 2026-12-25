@@ -28,4 +28,5 @@ export const COURSE_META: Readonly<Record<TrackId, CourseMeta>> = {
   velodrome:  { tags: ['超高速バンク', '壁走りボウル'], summary: '急傾斜バンクと最高速アップが噛み合うハイスピードボウル。' },
   spire:      { tags: ['雲上の強横風', '天空ジャンプ'], summary: '雲を突き抜ける天空の尖塔。強風を読み切って飛び続けろ。' },
   aqueduct:   { tags: ['水しぶき', '高速水道橋'], summary: '霧と水しぶきを浴びて駆け抜ける高速空中水道橋。' },
+  aurora:     { tags: ['オーロラ', '氷の天空橋'], summary: 'オーロラの下、氷と光の天空回廊を急バンクで駆ける極夜の橋。' },
 };

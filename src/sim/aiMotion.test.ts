@@ -236,12 +236,12 @@ describe('gated CPU jump alignment', () => {
 });
 
 describe('CPU lap fall measurement', () => {
-  it('finishes AQUEDUCT without items at every difficulty within the existing fall/wall budgets', () => {
-    // aqueduct.test.ts covers the same seeds with items. This sweep isolates steering,
+  it.each(['aqueduct', 'aurora'] as const)('finishes %s without items at every difficulty within the existing fall/wall budgets', trackId => {
+    // Course tests cover the same seeds with items. This sweep isolates steering,
     // jump alignment and the narrow upper road from item hits and recovery effects.
-    const results = measureCpuLaps('aqueduct', { itemBoxes: false, fallBudget: 1 });
+    const results = measureCpuLaps(trackId, { itemBoxes: false, fallBudget: 1 });
     for (const result of results) {
-      console.info('AQUEDUCT no-items CPU', { level: result.cpuLevel,
+      console.info(trackId + ' no-items CPU', { level: result.cpuLevel,
         falls: result.falls, meanFalls: result.meanFalls, wallHits: result.wallHits });
       expect(result.passed).toBe(true);
       expect(result.meanFalls).toBeLessThanOrEqual(1);

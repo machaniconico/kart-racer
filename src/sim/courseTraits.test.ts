@@ -22,7 +22,7 @@ describe('course traits physics', () => {
 
   it('gives every non-meadow course outside the neutral exceptions at least one effective trait', () => {
     const effective = TRACK_IDS.filter(id => id !== 'meadow' && !NEUTRAL_TRAIT_TRACKS.has(id));
-    expect(effective).toHaveLength(17);
+    expect(effective).toHaveLength(18);
     for (const id of effective) {
       const t = getTrack(id).def.traits!;
       const active =

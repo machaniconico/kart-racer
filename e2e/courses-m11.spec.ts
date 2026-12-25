@@ -7,7 +7,7 @@ import { findHairpins } from '../src/sim/tracks/shapeMetrics';
 
 declare const window: Window & { __kartDebug: KartDebug };
 
-// M11-10: the four M11 extreme courses, same C-010 flow as e2e/courses.spec.ts (kept in a separate file
+// M11-10: the M11 extreme courses and AURORA BRIDGE, same C-010 flow as e2e/courses.spec.ts (kept in a separate file
 // so the two specs never contend for one file lock). Golden gate and thresholds match courses.spec:
 // compared when this platform has the golden (or KART_GOLDENS=write), otherwise annotated and skipped.
 // Goldens are only <id>-start-grid and <id>-minimap; feature views stay attachments.
@@ -30,6 +30,7 @@ const courses = [
   { id: 'chasm', name: 'CHASM LEAP', drawCalls: 165, triangles: 100_843, main: { drawCalls: 140, triangles: 86_753 } },
   { id: 'velodrome', name: 'WALL BOWL', drawCalls: 162, triangles: 128_430, main: { drawCalls: 137, triangles: 114_604 } },
   { id: 'spire', name: 'SKY SPIRE', drawCalls: 169, triangles: 90_474, main: { drawCalls: 143, triangles: 74_360 } },
+  { id: 'aurora', name: 'AURORA BRIDGE', drawCalls: 165, triangles: 110_088, main: { drawCalls: 141, triangles: 96_362 } },
 ] as const satisfies readonly {
   id: string; name: string; drawCalls: number; triangles: number; main: { drawCalls: number; triangles: number };
 }[];
@@ -67,8 +68,9 @@ for (const { id, name, drawCalls: baselineDrawCalls, triangles: baselineTriangle
       best === null || key.roadHalfWidth < best.roadHalfWidth ? key : best, null);
     const hairpin = findHairpins(track)[0];
     const features = [
-      ...(track.def.decks ?? []).slice(0, 1).map(deck => ({ name: 'crossing', distance: deck.from - 30 })),
+      ...(track.def.decks ?? []).slice(0, 1).map(deck => ({ name: id === 'aurora' ? 'open-bridge' : 'crossing', distance: deck.from - 30 })),
       ...(track.def.decks ?? []).slice(0, 1).map(deck => {
+        if (id === 'aurora') return { name: 'banked-s', distance: track.def.bankKeys![1]!.distance };
         const upper = sampleTrack(track, (deck.from + deck.to) / 2);
         const lower = track.samples.filter(point => point.y < upper.y - 10).reduce((best, point) =>
           Math.hypot(point.x - upper.x, point.z - upper.z) < Math.hypot(best.x - upper.x, best.z - upper.z)
@@ -271,7 +273,7 @@ test('M11-10: CHASM LEAP fall respawns near respawnAt, renders, and returns cont
   expect(errors).toEqual([]);
 });
 
-test('M11-10: EXTREME CUP is the fifth cup and runs its five courses', async ({ page }) => {
+test('M11-10: EXTREME CUP is the fifth cup and runs its six courses', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('./');
@@ -282,7 +284,7 @@ test('M11-10: EXTREME CUP is the fifth cup and runs its five courses', async ({ 
   await page.getByRole('radio', { name: /EXTREME CUP/ }).check();
   await page.locator('#laps-select input[value="1"]').check();
   await page.locator('#start-race').click();
-  const tracks = ['summit', 'chasm', 'velodrome', 'spire', 'aqueduct'];
+  const tracks = ['summit', 'chasm', 'velodrome', 'spire', 'aqueduct', 'aurora'];
   for (const [index, trackId] of tracks.entries()) {
     await test.step(`Race ${index + 1}: ${trackId}`, async () => {
       await page.waitForFunction(() => window.__kartDebug.state.phase === 'racing');

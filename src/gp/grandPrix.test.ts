@@ -33,10 +33,10 @@ describe('Grand Prix', () => {
       { id: 'horizon', name: 'HORIZON CUP', tracks: ['harbor', 'forest', 'volcano', 'skyline'] },
       { id: 'zenith', name: 'ZENITH CUP', tracks: ['dunes', 'garden', 'speedway', 'bayou'] },
       { id: 'eclipse', name: 'ECLIPSE CUP', tracks: ['cavern', 'temple', 'serpentine', 'lunar'] },
-      { id: 'extreme', name: 'EXTREME CUP', tracks: ['summit', 'chasm', 'velodrome', 'spire', 'aqueduct'] },
+      { id: 'extreme', name: 'EXTREME CUP', tracks: ['summit', 'chasm', 'velodrome', 'spire', 'aqueduct', 'aurora'] },
     ]);
     for (const cup of CUPS) {
-      expect(cup.tracks).toHaveLength(cup.id === 'extreme' ? 5 : 4);
+      expect(cup.tracks).toHaveLength(cup.id === 'extreme' ? 6 : 4);
       expect(TRACK_IDS.filter(trackId => cup.tracks.includes(trackId))).toEqual(cup.tracks);
     }
     expect(CUPS.flatMap(cup => cup.tracks)).toEqual(TRACK_IDS);

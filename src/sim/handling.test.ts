@@ -284,6 +284,7 @@ const BASELINE = {
   spire: { version: 'm12', meanLap: 70.0900462962963, wallHits: 0, bandHits: 0 },
   // M12-32 / darwin-arm64: seeds 1, 42, 98765, eight normal CPUs × three laps, items enabled.
   aqueduct: { version: 'm12', meanLap: 63.23541666666668, wallHits: 0, bandHits: 0 },
+  aurora: { version: 'm12', meanLap: 62.16018518518518, wallHits: 0, bandHits: 0 },
 } satisfies Record<(typeof tracks.TRACK_IDS)[number], Baseline>;
 const SEEDS = [1, 42, 98765];
 

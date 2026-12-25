@@ -49,12 +49,13 @@ import { chasm } from './course/themes/chasm';
 import { velodrome } from './course/themes/velodrome';
 import { spire } from './course/themes/spire';
 import { aqueduct } from './course/themes/aqueduct';
+import { aurora } from './course/themes/aurora';
 import { KartPlasmaBatches, attachKartEffects, boxCoreRadius, createBoxAnim, type BoxAnim, createEntityMesh, createWarmupMeshes, BOLT_TRAIL_COUNT, projectileTrailColor, projectileTrailSpark, createHitTracker, hitElapsed, stepBoxAnim, type HitTracker, entityPose, updateKartEffects, type KartEffectVisuals } from './itemVisuals';
 
 const themes: Readonly<Record<TrackId, CourseTheme>> = {
   meadow, canyon, snowpeak, neon, harbor, forest, volcano, skyline,
   dunes, garden, speedway, bayou, cavern, temple, serpentine, lunar,
-  summit, chasm, velodrome, spire, aqueduct,
+  summit, chasm, velodrome, spire, aqueduct, aurora,
 };
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
