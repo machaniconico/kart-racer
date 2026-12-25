@@ -75,7 +75,7 @@ it('runs real passes on frame one, preserves counting policy and owns only pipel
   expect(pipeline.enabled).toBe(true);
   pipeline.resize(800, 450);
   const bloom = pipeline['bloom']!;
-  expect(bloom).toMatchObject({ threshold: 1.15, strength: 0.26, radius: 0.36 });
+  expect(bloom).toMatchObject({ threshold: 1.04, strength: 0.38, radius: 0.44 });
   expect(bloom.materialHighPassFilter.uniforms.smoothWidth.value).toBe(0.24);
   pipeline.render(0, 1, 1, false);
   expect(gl.info.render.calls).toBe(20);

@@ -43,18 +43,18 @@ describe('itemScreenFlash', () => {
     expect(itemScreenFlash([fast], 2)).toMatchObject({ color: '#ffd65c' });
     const flash = itemScreenFlash([faster, fast], 2);
     expect(flash).toMatchObject({ color: '#65e5ff' });
-    expect(flash?.intensity).toBeGreaterThanOrEqual(0.21);
-    expect(flash?.intensity).toBeLessThanOrEqual(0.25);
-    expect(itemScreenFlash([fast], 2)?.intensity).toBeCloseTo(0.21);
+    expect(flash?.intensity).toBeGreaterThanOrEqual(0.28);
+    expect(flash?.intensity).toBeLessThanOrEqual(0.32);
+    expect(itemScreenFlash([fast], 2)?.intensity).toBeCloseTo(0.28);
   });
 
   it('flashes local use gold, aura_start rainbow magenta and block emerald, but never remote ones', () => {
     const use = itemScreenFlash([{ type: 'use', kartId: 2 }], 2);
     const aura = itemScreenFlash([{ type: 'aura_start', kartId: 2 }], 2);
     const block = itemScreenFlash([{ type: 'block', kartId: 2 }], 2);
-    expect(use).toEqual({ color: '#ffe45e', intensity: 0.19 });
-    expect(aura).toEqual({ color: '#ff5ce6', intensity: 0.28 });
-    expect(block).toEqual({ color: '#4dffb8', intensity: 0.19 });
+    expect(use).toEqual({ color: '#ffe45e', intensity: 0.24 });
+    expect(aura).toEqual({ color: '#ff5ce6', intensity: 0.34 });
+    expect(block).toEqual({ color: '#4dffb8', intensity: 0.24 });
     expect(itemScreenFlash([
       { type: 'use', kartId: 0 }, { type: 'aura_start', kartId: 0 }, { type: 'block', kartId: 0 },
       { type: 'pickup', kartId: 2 },
@@ -67,8 +67,8 @@ describe('itemScreenFlash', () => {
     const aura = itemScreenFlash([{ type: 'aura_start', kartId: 2 }], 2)!;
     const cyan = itemScreenFlash([{ type: 'boost', kartId: 2, value: 3 }], 2)!;
     const use = itemScreenFlash([{ type: 'use', kartId: 2 }], 2)!;
-    expect(storm.intensity).toBeCloseTo(0.46);
-    expect(hit.intensity).toBeCloseTo(0.34);
+    expect(storm.intensity).toBeCloseTo(0.54);
+    expect(hit.intensity).toBeCloseTo(0.42);
     expect([storm, hit, aura, cyan, use].map((f) => f.intensity)).toEqual(
       [...[storm, hit, aura, cyan, use].map((f) => f.intensity)].sort((a, b) => b - a));
   });
@@ -106,8 +106,8 @@ describe('ItemBurstSystem', () => {
     const coreStart = instance(cores);
     const coreOpacity = opacity(cores);
     const ringOpacity = opacity(rings);
-    expect(coreOpacity).toBeCloseTo(0.11);
-    expect(ringOpacity).toBeCloseTo(0.14);
+    expect(coreOpacity).toBeCloseTo(0.28);
+    expect(ringOpacity).toBeCloseTo(0.34);
     const tint = new THREE.Color();
     cores.getColorAt(0, tint);
     expect(tint.getHex()).toBe(0x52ddff);
@@ -171,8 +171,8 @@ describe('ItemBurstSystem', () => {
       expect(sparks.count, `${kind} sparks`).toBeGreaterThanOrEqual(want.sparks);
       for (let i = 0; i < sparks.count; i++) {
         const size = instance(sparks, i).scale.x;
-        expect(size, `${kind} spark ${i}`).toBeGreaterThanOrEqual(0.055 - 1e-6);
-        expect(size).toBeLessThanOrEqual(0.1 + 1e-6);
+        expect(size, `${kind} spark ${i}`).toBeGreaterThanOrEqual(0.055 * 1.55 - 1e-6);
+        expect(size).toBeLessThanOrEqual(0.1 * 1.55 + 1e-6);
       }
     }
     bursts.dispose();
@@ -193,7 +193,7 @@ describe('ItemBurstSystem', () => {
     for (let i = 0; i < sparks.count; i++) {
       expect(Math.abs(instance(sparks, i).position.z)).toBeGreaterThan(1.5);
     }
-    expect(opacity(sparks)).toBeLessThan(0.65);
+    expect(opacity(sparks)).toBeLessThan(0.65 * 0.90 / 0.68);
     expect(opacity(bolts)).toBeGreaterThan(0.85);
     // The first cone is the dim vertical use pillar.
     for (let i = 1; i < rays.count; i++) expect(Math.abs(instance(rays, i).position.z)).toBeGreaterThan(1.4);

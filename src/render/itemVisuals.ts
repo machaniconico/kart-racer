@@ -312,8 +312,9 @@ export function updateKartEffects(effects: KartEffectVisuals, kart: KartState, e
   effects.flame.material.color.setHex(auto ? 0x65e5ff : 0xffd863);
   if (effects.flame.visible) {
     const pulse = 0.65 * Math.sin(animationTime * 52) + 0.35 * Math.sin(animationTime * 87);
-    const width = auto ? 2.15 : 1.65;
-    const length = (auto ? 2.55 : 1.85) * (1 + pulse * 0.16);
+    // The parent scale also amplifies the core and shock ring, including their flicker.
+    const width = (auto ? 2.15 : 1.65) * 1.3;
+    const length = (auto ? 2.55 : 1.85) * 1.3 * (1 + pulse * 0.16);
     effects.flame.scale.set(width, length, width);
     // The cone starts at its local origin. Counter-scale the sibling offset
     // so both mouths stay seated on the pipes throughout the flicker.

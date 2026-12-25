@@ -17,12 +17,12 @@ it('reuses one permanent non-shadow light from flash through glow, headlight and
   pool.update(root, true, false, 0, 0.16, false);
   expect(light.position.toArray()).toEqual([6, 7, 8]);
   expect(light.color.getHex()).toBe(0xff4718);
-  expect(light).toMatchObject({ intensity: 66 / 4, distance: 12 });
+  expect(light).toMatchObject({ intensity: 92 / 4, distance: 16 });
 
   pool.update(root, true, false, 0, 0.08, false);
   expect(light.position.toArray()).toEqual([0, 0.7, -1.8]);
   expect(light.color.getHex()).toBe(0xffaa33);
-  expect(light).toMatchObject({ intensity: 12, distance: 7 });
+  expect(light).toMatchObject({ intensity: 18, distance: 10 });
 
   pool.update(root, false, false, 0, 0.08, false);
   expect(light.position.toArray()).toEqual([0, 1.2, 3.2]);
@@ -54,13 +54,13 @@ it('keeps the boost glow until an active flash is near the kart in world space',
   pool.flash('explosion', 500, 1, 500);
   pool.update(root, true, false, 0, 0, false);
 
-  expect(pool.light.intensity).toBe(12);
+  expect(pool.light.intensity).toBe(18);
   expect(pool.light.position.toArray()).toEqual([0, 0.7, -1.8]);
 
   parent.position.set(500, 0, 500);
   pool.update(root, true, false, 0, 0, false);
 
-  expect(pool.light.intensity).toBe(66);
+  expect(pool.light.intensity).toBe(92);
   expect(pool.light.position.toArray()).toEqual([500, 1, 500]);
 });
 
@@ -73,8 +73,8 @@ it('updates the world matrix before mounting each glow at the current kart pose'
   root.rotation.y = Math.PI / 2;
   root.position.set(4, 1, 0);
   for (const [boost, auto, drift, color, intensity] of [
-    [false, false, 0.65, 0x38d8ff, 5], [false, false, 1.5, 0xff9428, 8],
-    [true, false, 0, 0xffaa33, 12], [true, true, 0, 0x44eeff, 16],
+    [false, false, 0.65, 0x38d8ff, 8], [false, false, 1.5, 0xff9428, 13],
+    [true, false, 0, 0xffaa33, 18], [true, true, 0, 0x44eeff, 24],
   ] as const) {
     updateWorldMatrix.mockClear();
     localToWorld.mockClear();
@@ -97,11 +97,11 @@ it('shows world flashes without a kart and clears flash energy under reduced mot
   const root = new THREE.Group();
   pool.flash('storm', 1, 2, 3);
   pool.update(undefined, true, true, 0, 0, false);
-  expect(pool.light.intensity).toBe(52);
+  expect(pool.light.intensity).toBe(72);
   expect(pool.light.position.toArray()).toEqual([1, 2, 3]);
 
   pool.update(root, true, false, 0, 0, true);
-  expect(pool.light.intensity).toBeCloseTo(12 * 0.45);
+  expect(pool.light.intensity).toBeCloseTo(18 * 0.45);
   pool.update(root, false, false, 0, 0, true);
   expect(pool.light.intensity).toBe(13);
   pool.update(undefined, false, false, 0, 0, false);
@@ -118,7 +118,7 @@ it.each(['before', 'after'])('keeps a nearby hit when a distant explosion arrive
   if (order === 'after') pool.flash('explosion', 500, 1, 500);
   pool.update(root, false, false, 0, 0, false);
 
-  expect(pool.light.intensity).toBe(26);
+  expect(pool.light.intensity).toBe(38);
   expect(pool.light.position.toArray()).toEqual([0, 1, 0]);
 });
 
@@ -132,7 +132,7 @@ it('allows world flashes again after the kart disappears and ignores invalid pos
   pool.flash('explosion', 0, 1, -Infinity);
   pool.update(undefined, false, false, 0, 0, false);
 
-  expect(pool.light.intensity).toBe(26);
+  expect(pool.light.intensity).toBe(38);
   expect(pool.light.position.toArray()).toEqual([500, 1, 500]);
 });
 
@@ -141,5 +141,5 @@ it.each([NaN, -0.1])('preserves flash energy for invalid dt %s', (dt) => {
   pool.flash('hit', 0, 1, 0);
   pool.update(undefined, false, false, 0, 0.16, false);
   pool.update(undefined, false, false, 0, dt, false);
-  expect(pool.light.intensity).toBe(26 / 4);
+  expect(pool.light.intensity).toBe(38 / 4);
 });

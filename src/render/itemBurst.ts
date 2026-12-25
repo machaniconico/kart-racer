@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import type { RaceEvent } from '../sim/types';
 
-const STORM_FLASH = Object.freeze({ color: '#c1e7ff', intensity: 0.46 });
-const HIT_FLASH = Object.freeze({ color: '#ff6545', intensity: 0.34 });
-const AURA_FLASH = Object.freeze({ color: '#ff5ce6', intensity: 0.28 });
-const CYAN_FLASH = Object.freeze({ color: '#65e5ff', intensity: 0.25 });
-const GOLD_FLASH = Object.freeze({ color: '#ffd65c', intensity: 0.21 });
-const BLOCK_FLASH = Object.freeze({ color: '#4dffb8', intensity: 0.19 });
-const USE_FLASH = Object.freeze({ color: '#ffe45e', intensity: 0.19 });
+const STORM_FLASH = Object.freeze({ color: '#c1e7ff', intensity: 0.54 });
+const HIT_FLASH = Object.freeze({ color: '#ff6545', intensity: 0.42 });
+const AURA_FLASH = Object.freeze({ color: '#ff5ce6', intensity: 0.34 });
+const CYAN_FLASH = Object.freeze({ color: '#65e5ff', intensity: 0.32 });
+const GOLD_FLASH = Object.freeze({ color: '#ffd65c', intensity: 0.28 });
+const BLOCK_FLASH = Object.freeze({ color: '#4dffb8', intensity: 0.24 });
+const USE_FLASH = Object.freeze({ color: '#ffe45e', intensity: 0.24 });
 
 /**
  * HUD priority is independent of event order: storm > hit > aura_start > block > strong boost > use.
@@ -144,29 +144,29 @@ class BurstPool {
 }
 
 const drawRing: DrawBurst = (slot, t, motion, matrix) => {
-  const radius = (0.38 + slot.radius * (1.045 - (1 - t) ** 3)) * motion;
+  const radius = (0.38 + slot.radius * (1.045 - (1 - t) ** 3)) * 1.25 * motion;
   matrix.makeScale(radius, 1, radius).setPosition(slot.x, slot.y, slot.z);
-  return 0.14 * (1 - t) ** 2;
+  return 0.34 * (1 - t) ** 2;
 };
 
 const drawCore: DrawBurst = (slot, t, motion, matrix) => {
   // A barrier starts around the whole kart and holds its shape as the glow fades.
   const radius = (slot.vx > 0 ? slot.vx + (slot.radius - slot.vx) * (1 - (1 - t) ** 4)
-    : 0.26 + Math.sin(t * Math.PI * 0.85) * slot.radius) * motion;
+    : 0.26 + Math.sin(t * Math.PI * 0.85) * slot.radius) * 1.2 * motion;
   matrix.makeScale(radius, radius, radius).setPosition(slot.x, slot.y, slot.z);
-  return 0.11 * (1 - t) ** 2;
+  return 0.28 * (1 - t) ** 2;
 };
 
 const drawSpark: DrawBurst = (slot, t, motion, matrix) => {
   // Let the cloud open up before its overlapping sparks reach peak brightness.
   const age = slot.age + 0.055;
-  const scale = slot.radius * (1 - t * 0.72) * motion;
+  const scale = slot.radius * (1 - t * 0.72) * 1.55 * motion;
   matrix.makeScale(scale, scale * 1.6, scale).setPosition(
     slot.x + slot.vx * age * motion,
     slot.y + (slot.vy - 9 * age) * age * motion,
     slot.z + slot.vz * age * motion,
   );
-  return 0.68 * THREE.MathUtils.smoothstep(t, 0, 0.12) * (1 - t);
+  return 0.90 * THREE.MathUtils.smoothstep(t, 0, 0.12) * (1 - t);
 };
 
 // Reused scratch objects keep per-frame column composition allocation-free.
@@ -190,8 +190,8 @@ const drawColumn: DrawBurst = (slot, t, motion, matrix) => {
 const direction = new THREE.Vector3();
 const drawSpike: DrawBurst = (slot, t, motion, matrix) => {
   const pillar = slot.vy === 1;
-  const length = slot.radius * motion * (pillar ? 1 + t * 0.35 : 0.45 + Math.sin(t * Math.PI * 0.75));
-  const width = (pillar ? 0.32 : 0.13) * (1 - t * t) * motion;
+  const length = slot.radius * 1.3 * motion * (pillar ? 1 + t * 0.35 : 0.45 + Math.sin(t * Math.PI * 0.75));
+  const width = (pillar ? 0.46 : 0.21) * (1 - t * t) * motion;
   const spread = pillar ? 0 : 2.6 + t * motion;
   columnQuaternion.setFromUnitVectors(UP, direction.set(slot.vx, slot.vy, slot.vz));
   columnPosition.set(slot.x + direction.x * spread, slot.y + direction.y * spread, slot.z + direction.z * spread);
@@ -262,8 +262,8 @@ export class ItemBurstSystem {
 
   /** Scale linear energy independently from the per-particle fade and tint. */
   setHDR(enabled: boolean) {
-    this.glow.color.setScalar(enabled ? 3.6 : 1);
-    this.detail.color.setScalar(enabled ? 1.65 : 1);
+    this.glow.color.setScalar(enabled ? 5.0 : 1);
+    this.detail.color.setScalar(enabled ? 2.15 : 1);
   }
 
   spawn(kind: BurstKind, x: number, y: number, z: number, color?: number, heading = 0): void {

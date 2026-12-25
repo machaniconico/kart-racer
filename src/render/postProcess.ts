@@ -38,7 +38,7 @@ export class PostProcessPipeline {
     const composer = this.composer = new EffectComposer(renderer);
     this.main = new ScenePass(scene, camera);
     // Composer defaults to HalfFloatType. UnrealBloomPass halves its input dimensions internally.
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.26, 0.36, 1.15);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.38, 0.44, 1.04);
     // Retain saturated hot reds and blues, but roll off near-white diffuse highlights.
     const filter = this.bloom.materialHighPassFilter;
     filter.fragmentShader = filter.fragmentShader.replace('luminance( texel.xyz )',
@@ -59,8 +59,8 @@ export class PostProcessPipeline {
           vec2 d = vUv - 0.5;
           float edge = smoothstep(0.035, 0.48, dot(d,d));
           vec3 rgb = texture2D(tDiffuse, vUv).rgb;
-          if (impact > 0.) {
-            vec2 shift = d * edge * impact * 0.017;
+          if (impact > 0. || boost > 0.) {
+            vec2 shift = d * edge * (impact * 0.022 + boost * 0.0065);
             rgb.r = texture2D(tDiffuse, vUv + shift).r;
             rgb.b = texture2D(tDiffuse, vUv - shift).b;
           }

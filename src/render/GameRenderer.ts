@@ -147,6 +147,7 @@ export class GameRenderer {
   private shadowFrame = 0;
   private readonly lights: DynamicLightPool;
   private trauma = 0;
+  private readonly shake = { trauma: 0, pitch: 0, yaw: 0, roll: 0 };
   private impact = 0;
   private lightning = false;
   private superBoost = false;
@@ -687,7 +688,7 @@ export class GameRenderer {
     if (!boost) this.superBoost = false;
     const auto = this.superBoost || !!(driving && player && player.effects.autoTime > 0);
     this.lights.update(playerVisual?.root, boost, auto, driving && player ? player.driftTime : 0, dt, this.reducedMotion);
-    const shake = cameraShake(this.trauma, this.elapsed, dt, this.reducedMotion || !kicking, this.lightning);
+    const shake = cameraShake(this.trauma, this.elapsed, dt, this.reducedMotion || !kicking, this.lightning, this.shake);
     this.trauma = shake.trauma;
     if (!this.trauma) this.lightning = false;
     // lookAt rebuilds orientation each frame, so impulses never enter follow smoothing.

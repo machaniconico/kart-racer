@@ -81,9 +81,9 @@ it('keeps wedges coherent across zero-time redraws and clears the overlay when h
     const lines = new SpeedLines({ parentElement: {}, after() {} } as unknown as HTMLCanvasElement);
     lines.resize(640, 360);
     lines.update(1, 'boost', 0.05);
-    expect(ctx.fillStyle).toBe('#ffda79');
+    expect(ctx.fillStyle).toBe('#ffc04d');
     const points = ctx.moveTo.mock.calls.slice();
-    expect(points).toHaveLength(24);
+    expect(points).toHaveLength(36);
     expect(ctx.lineTo).toHaveBeenCalledTimes(points.length * 2);
     expect(ctx.beginPath).toHaveBeenCalledTimes(2);
     expect(ctx.fill).toHaveBeenCalledTimes(2);
@@ -92,7 +92,7 @@ it('keeps wedges coherent across zero-time redraws and clears the overlay when h
     ctx.moveTo.mockClear();
     lines.update(1, 'auto', 0);
     expect(ctx.moveTo.mock.calls).toEqual(points);
-    expect(ctx.fillStyle).toBe('#64f7ff');
+    expect(ctx.fillStyle).toBe('#38f5ff');
     lines.update(0);
     lines.update(0);
     expect(ctx.clearRect).toHaveBeenCalledTimes(3);

@@ -1,5 +1,12 @@
-const LINE_COUNT = 24;
-const colors = { normal: '#ffffff', boost: '#ffda79', auto: '#64f7ff', slipstream: '#c7eaff' };
+const LINE_COUNT = 36;
+const colors = { normal: '#ffffff', boost: '#ffc04d', auto: '#38f5ff', slipstream: '#7df9ff' };
+const streaks = Array.from({ length: LINE_COUNT }, (_, i) => {
+  const angle = i * 2.399963;
+  return {
+    x: Math.cos(angle) * 0.5, y: Math.sin(angle) * 0.5,
+    phase: i * 0.75488, rate: 1.65 + i % 5 * 0.19, length: (0.17 + i % 4 * 0.065) * 1.35,
+  };
+});
 
 /** clamp((speed-30)/14, 0, 1) x (boosting ? 1 : 0.5); hidden under reduced motion. */
 export function speedLineOpacity(speed: number, boostTime: number, reducedMotion: boolean): number {
@@ -47,16 +54,17 @@ export class SpeedLines {
     ctx.translate(w / 2, h / 2);
     ctx.fillStyle = colors[mode];
     // Streaks brighten in the middle of their travel and fade at either end.
-    for (const bright of [false, true]) {
-      ctx.globalAlpha = opacity * (bright ? 0.69 : 0.24);
+    for (let pass = 0; pass < 2; pass++) {
+      const bright = pass === 1;
+      ctx.globalAlpha = opacity * (bright ? 0.88 : 0.38);
       ctx.beginPath();
       for (let i = 0; i < LINE_COUNT; i++) {
-        const t = (i * 0.75488 + this.time * (1.65 + i % 5 * 0.19)) % 1;
+        const streak = streaks[i];
+        const t = (streak.phase + this.time * streak.rate) % 1;
         if ((t >= 0.2 && t < 0.8) !== bright) continue;
-        const angle = i * 2.399963;
-        const x = Math.cos(angle) * w * 0.5, y = Math.sin(angle) * h * 0.5;
-        const start = 0.56 + t * 0.63, end = start + 0.17 + i % 4 * 0.065;
-        const width = (1.5 + t * 3) / w;
+        const x = streak.x * w, y = streak.y * h;
+        const start = 0.56 + t * 0.63, end = start + streak.length;
+        const width = (2.4 + t * 5.2) / w;
         ctx.moveTo(x * start, y * start);
         ctx.lineTo(x * end - y * width, y * end + x * width);
         ctx.lineTo(x * end + y * width, y * end - x * width);
