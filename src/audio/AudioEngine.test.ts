@@ -9,6 +9,7 @@ vi.mock('./itemSounds', async (importOriginal) => ({
 }));
 
 import { AudioEngine } from './AudioEngine';
+import { stepNotePlan } from './BgmSequencer';
 import * as sounds from './itemSounds';
 
 let oscillators = 0;
@@ -284,6 +285,102 @@ describe('AudioEngine race BGM', () => {
     vi.advanceTimersByTime(100);
     expect(notes).toEqual([]);
     suspended.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('AudioEngine menu BGM', () => {
+  let engine: AudioEngine;
+  let gains: FakeNode[];
+  const close = vi.fn();
+
+  beforeEach(() => {
+    gains = [];
+    close.mockClear();
+    const Context = fakeContext('suspended', (kind, node) => {
+      if (kind === 'gain') gains.push(node);
+    });
+    vi.stubGlobal('window', { AudioContext: class extends Context {
+      override resume = async () => { this.state = 'running'; };
+      override suspend = async () => { this.state = 'suspended'; };
+      override close = async () => { this.state = 'closed'; close(); };
+    } });
+    engine = new AudioEngine(0);
+  });
+  afterEach(() => { engine.dispose(); vi.unstubAllGlobals(); });
+
+  it('starts a pending menu on unlock, switches to results, and stops on clear', async () => {
+    engine.setMenuBgm('menu');
+    expect(vi.getTimerCount()).toBe(0);
+    await engine.unlock();
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(25);
+    expect(notes[0]).toBe(stepNotePlan('menu', 0, false).leadHz);
+
+    engine.setMenuBgm('menu');
+    await engine.unlock();
+    vi.advanceTimersByTime(25);
+    expect(notes.filter(note => note === stepNotePlan('menu', 0, false).leadHz)).toHaveLength(2);
+
+    notes.length = 0;
+    engine.setMenuBgm('results');
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(25);
+    expect(notes[0]).toBe(stepNotePlan('results', 0, false).leadHz);
+    engine.setMenuBgm(null);
+    expect(vi.getTimerCount()).toBe(0);
+    await engine.unlock();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('honors mute on unlock and restores the menu level when unmuted', async () => {
+    engine.setMuted(true);
+    engine.setMenuBgm('menu');
+    await engine.unlock();
+    const master = gains[0]!;
+    expect(master.gain.setValueAtTime).toHaveBeenLastCalledWith(0, 1);
+    engine.setMuted(false);
+    expect(master.gain.setTargetAtTime).toHaveBeenLastCalledWith(0.36, 1, 0.03);
+    engine.setMuted(true);
+    expect(master.gain.setValueAtTime).toHaveBeenLastCalledWith(0, 1);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('stops menu music for countdown and gives racing exclusive control of BGM', async () => {
+    engine.setMenuBgm('menu');
+    await engine.unlock();
+    const race = createRace(1, { karts: 1, trackId: 'snowpeak' });
+    engine.update(race);
+    expect(vi.getTimerCount()).toBe(0);
+    race.phase = 'racing';
+    engine.update(race);
+    engine.setMenuBgm('results');
+    engine.setMenuBgm(null);
+    expect(vi.getTimerCount()).toBe(1);
+    expect(gains[0]!.gain.setTargetAtTime).toHaveBeenLastCalledWith(0.45, 1, 0.04);
+    vi.advanceTimersByTime(25);
+    expect(notes[0]).toBe(stepNotePlan('snowpeak', 0, false).leadHz);
+    engine.setMenuBgm('results');
+    engine.finishRace();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps the requested theme through suspend and unlock, then clears it on dispose', async () => {
+    engine.setMenuBgm('menu');
+    await engine.unlock();
+    engine.suspend();
+    expect(gains[0]!.gain.setValueAtTime).toHaveBeenLastCalledWith(0, 1);
+    engine.setMenuBgm('results');
+    expect(vi.getTimerCount()).toBe(0);
+    await engine.unlock();
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(25);
+    expect(notes[0]).toBe(stepNotePlan('results', 0, false).leadHz);
+    engine.dispose();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(gains[0]!.disconnect).toHaveBeenCalled();
+    engine.setMenuBgm('menu');
+    await engine.unlock();
     expect(vi.getTimerCount()).toBe(0);
   });
 });

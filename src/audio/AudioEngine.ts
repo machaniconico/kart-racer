@@ -1,8 +1,10 @@
-import type { RaceEvent, RaceState, TrackId } from '../sim/types';
-import { BgmSequencer } from './BgmSequencer';
+import type { RaceEvent, RaceState } from '../sim/types';
+import { BgmSequencer, type BgmTrackId, type MenuBgmId } from './BgmSequencer';
 import { playFallSound, playHitSound, playItemEvent, playRouletteSound, type NoiseShape, type SoundKit } from './itemSounds';
 
 const EFFECTS_PEAK_BUDGET = 0.5;
+const RACE_GAIN = 0.45;
+const MENU_GAIN = 0.36;
 
 /** Small original WebAudio instruments; no audio files or network requests. */
 export class AudioEngine {
@@ -22,10 +24,12 @@ export class AudioEngine {
   private muted = false;
   private disposed = false;
   private active = false;
+  private suspended = false;
   private resumePending = false;
   private lastResumeAttempt = -Infinity;
   private readonly bgm = new BgmSequencer();
-  private playingTrack: TrackId | null = null;
+  private menuBgm: MenuBgmId | null = null;
+  private playingTrack: BgmTrackId | null = null;
   private race: RaceState | null = null;
   private finalLapTriggered = false;
   private prevDriftTime = 0;
@@ -38,26 +42,48 @@ export class AudioEngine {
 
   constructor(private readonly localKartId: number) {}
 
-  /** Call directly from the Start/Retry/Resume button's user gesture. */
+  /** Call directly from a user gesture to unlock browser audio. */
   async unlock(): Promise<void> {
     if (this.disposed) return;
+    const wasSuspended = this.suspended;
+    this.suspended = false;
     try {
       if (!this.context) this.initialize();
-      if (this.context?.state === 'suspended') await this.context.resume();
+      if (this.context && (wasSuspended || this.context.state === 'suspended')) await this.context.resume();
+      if (this.menuBgm !== null) this.setMenuBgm(this.menuBgm);
     } catch {
       // Racing remains fully playable when audio is unavailable or blocked.
+    }
+  }
+
+  setMenuBgm(kind: MenuBgmId | null): void {
+    if (this.disposed) return;
+    this.menuBgm = kind;
+    if (this.active) return;
+    if (kind === null) {
+      this.stopBgm();
+      return;
+    }
+    if (this.suspended || !this.context || !this.master || this.context.state !== 'running') return;
+    this.setMasterGain(this.muted ? 0 : MENU_GAIN);
+    if (this.playingTrack !== kind) {
+      this.bgm.start(this.context, this.master, kind);
+      this.playingTrack = kind;
     }
   }
 
   setMuted(value: boolean): void {
     this.muted = value;
     if (value) this.stopEffects();
-    if (this.context && this.master) {
-      const time = this.context.currentTime;
-      this.master.gain.cancelScheduledValues(time);
-      if (value || !this.active) this.master.gain.setValueAtTime(0, time);
-      else this.master.gain.setTargetAtTime(0.45, time, 0.03);
-    }
+    this.setMasterGain(value || (!this.active && this.menuBgm === null) ? 0 : this.active ? RACE_GAIN : MENU_GAIN);
+  }
+
+  private setMasterGain(gain: number): void {
+    if (!this.context || !this.master) return;
+    const time = this.context.currentTime;
+    this.master.gain.cancelScheduledValues(time);
+    if (gain === 0) this.master.gain.setValueAtTime(0, time);
+    else this.master.gain.setTargetAtTime(gain, time, 0.03);
   }
 
   update(state: RaceState): void {
@@ -99,7 +125,7 @@ export class AudioEngine {
       this.prevAirTime = player.airTime;
     }
     const speed = Math.min(1.4, Math.abs(player.speed) / 42);
-    this.master.gain.setTargetAtTime(this.muted ? 0 : 0.45, time, 0.04);
+    this.master.gain.setTargetAtTime(this.muted ? 0 : RACE_GAIN, time, 0.04);
     this.engineOscillator?.frequency.setTargetAtTime(48 + speed * 118, time, 0.1);
     this.engineHarmonic?.frequency.setTargetAtTime(96 + speed * 236, time, 0.1);
     this.engineFilter?.frequency.setTargetAtTime(420 + speed * (830 / 1.4), time, 0.055);
@@ -233,11 +259,11 @@ export class AudioEngine {
   }
 
   suspend(): void {
+    this.suspended = true;
     this.active = false;
     this.stopBgm();
     if (!this.context) return;
-    this.master?.gain.cancelScheduledValues(this.context.currentTime);
-    this.master?.gain.setValueAtTime(0, this.context.currentTime);
+    this.setMasterGain(0);
     this.engineGain?.gain.setValueAtTime(0, this.context.currentTime);
     this.driftGain?.gain.setValueAtTime(0, this.context.currentTime);
     this.stopEffects();
@@ -245,6 +271,7 @@ export class AudioEngine {
   }
 
   dispose(): void {
+    this.menuBgm = null;
     this.suspend();
     this.race = null;
     this.disposed = true;

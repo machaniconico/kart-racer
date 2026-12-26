@@ -254,9 +254,23 @@ let guestAlpha = 1;
 const rendererRebuild = new RendererRebuild();
 let garage: GarageUI | null = null;
 let replay: ReplayUI | null = null;
+let resultsBgmTimer: number | null = null;
+
+function cancelResultsBgm(): void {
+  if (resultsBgmTimer !== null) window.clearTimeout(resultsBgmTimer);
+  resultsBgmTimer = null;
+}
+
+function playResultsBgm(): void {
+  if (mode === 'guest' && !guest) return;
+  if (screen === 'results' && resultsBgmTimer === null && !fatal && !document.hidden) {
+    audio.setMenuBgm('results');
+  }
+}
 
 function fail(message: string): void {
   fatal = true;
+  cancelResultsBgm();
   garage?.destroy();
   garage = null;
   replay?.destroy();
@@ -349,6 +363,8 @@ function showTimeAttackBest(): void {
 /** Results -> Grand Prix standings. */
 function showStandings(): void {
   if (!gp || screen !== 'results' || fatal) return;
+  cancelResultsBgm();
+  audio.setMenuBgm(null);
   gpUi.render(gp, localId, !usedAutoRun);
   gpUi.show();
   ui.show('standings');
@@ -365,6 +381,8 @@ function gpNext(): void {
 }
 
 function launch(next: RaceState, ko: KnockoutState | null = null): void {
+  cancelResultsBgm();
+  audio.setMenuBgm(null);
   const variant = mode === 'solo' ? soloVariant() : {};
   controls.mirrored = !!variant.mirrored;
   ui.setRaceVariant(variant);
@@ -433,6 +451,9 @@ function confirmLeave(value: boolean): void {
 }
 
 function title(): void {
+  cancelResultsBgm();
+  if (screen === 'race') audio.finishRace();
+  screen = 'title';
   controls.mirrored = false;
   ui.setRaceVariant({});
   daily = null;
@@ -453,7 +474,6 @@ function title(): void {
   gp = null;
   gpUi.hide();
   leaving = false;
-  screen = 'title';
   paused = false;
   accumulator = 0;
   const previousKarts = state.karts.length;
@@ -462,7 +482,9 @@ function title(): void {
   if (renderer && !fatal && renderer.getTrackId() !== state.trackId) recreateRenderer(localId);
   else if (wasOnline || previousKarts !== state.karts.length) renderer?.setRoster(state.karts, kartCustom);
   controls.setEnabled(false);
-  audio.suspend();
+  if (document.hidden) audio.suspend();
+  audio.setMenuBgm('menu');
+  if (!muted && !fatal && !document.hidden) void audio.unlock();
   ui.setPaused(false);
   ui.setCourse(course, loadBest(course, getTrack(course).def.layoutVersion ?? 1, state.laps, selection));
   showTimeAttackBest();
@@ -527,6 +549,11 @@ function finish(): void {
   screen = 'results';
   controls.setEnabled(false);
   audio.finishRace();
+  cancelResultsBgm();
+  resultsBgmTimer = window.setTimeout(() => {
+    resultsBgmTimer = null;
+    playResultsBgm();
+  }, 900);
   if (knockout) {
     ui.showResults(state, null, false, { knockout });
     return;
@@ -607,7 +634,9 @@ function setLocal(next: typeof mode, id: number): void {
   audio.dispose();
   audio = new AudioEngine(id);
   audio.setMuted(muted);
-  if (next === 'guest') void audio.unlock();
+  if (screen === 'title' || screen === 'garage' || screen === 'lobby') audio.setMenuBgm('menu');
+  else playResultsBgm();
+  if (next === 'guest' && !muted && !fatal && !document.hidden) void audio.unlock();
   recreateRenderer(id);
 }
 
@@ -804,6 +833,8 @@ function guestChanged(session: GuestSession): void {
       if (reason === 'left') break;
       if (screen === 'title') { lobby.showError(reason); break; }
       controls.setEnabled(false);
+      cancelResultsBgm();
+      audio.setMenuBgm(null);
       audio.suspend();
       ui.showDisconnected(reason === 'host_lost' || reason === 'timeout'
         ? 'ホストとの接続が切れました。タイトルに戻ります。'
@@ -815,12 +846,15 @@ function guestChanged(session: GuestSession): void {
 }
 
 function enterLobby(): void {
+  cancelResultsBgm();
+  if (screen === 'race') audio.finishRace();
   screen = 'lobby';
   paused = false;
   leaving = false;
   accumulator = 0;
   controls.setEnabled(false);
-  audio.suspend();
+  if (document.hidden) audio.suspend();
+  audio.setMenuBgm('menu');
   ui.show('lobby');
   renderLobby();
 }
@@ -987,6 +1021,8 @@ function drawReplay(view: ReplayUI, elapsed: number): void {
 
 bind('watch-replay', () => {
   if (screen !== 'results' || mode !== 'solo' || !replayData || fatal) return;
+  cancelResultsBgm();
+  audio.setMenuBgm(null);
   const player = new ReplayPlayer(replayData);
   ui.setRaceVariant(replayData);
   const mirrored = !!replayData.mirrored;
@@ -1010,6 +1046,7 @@ bind('watch-replay', () => {
       replay?.destroy();
       replay = null;
       screen = 'results';
+      playResultsBgm();
       accumulator = 0;
       ui.show('results');
     },
@@ -1122,7 +1159,7 @@ bind('mute', () => {
   audio.setMuted(muted);
   ui.setMuted(muted);
   saveMuted(muted);
-  if (!muted && screen === 'race' && !paused) void audio.unlock();
+  if (!muted && !paused && !fatal) void audio.unlock();
 });
 
 for (const id of ['assist-title', 'assist-pause']) {
@@ -1169,11 +1206,26 @@ window.addEventListener('keydown', (event) => {
 // Online play must keep running; the host only clamps the accumulator on return.
 document.addEventListener('visibilitychange', () => {
   quality.reset();
-  if (document.hidden && mode === 'solo') pause(true);
+  if (document.hidden) {
+    if (screen !== 'race') audio.suspend();
+    else if (mode === 'solo') pause(true);
+  } else if (!paused && !fatal && screen !== 'race') {
+    playResultsBgm();
+    if (!muted) void audio.unlock();
+  }
 });
 window.addEventListener('blur', () => { if (mode === 'solo') pause(true); });
-// iOS needs a gesture to start audio; a guest's race begins on a network message.
-root.addEventListener('pointerdown', () => { if (mode === 'guest' && screen === 'lobby') void audio.unlock(); });
+function unlockMenuAudio(): void {
+  if (!muted && !fatal && !document.hidden &&
+      (screen === 'title' || screen === 'garage' || screen === 'lobby' || screen === 'results')) {
+    void audio.unlock();
+  }
+}
+root.addEventListener('pointerdown', unlockMenuAudio);
+root.addEventListener('pointerup', (event) => {
+  if (event.pointerType !== 'mouse') unlockMenuAudio();
+});
+window.addEventListener('keydown', unlockMenuAudio);
 window.addEventListener('resize', () => renderer?.resize());
 ui.canvas.addEventListener('webglcontextlost', (event) => {
   event.preventDefault();
@@ -1314,6 +1366,7 @@ function frame(now: number): void {
 }
 
 ui.show('title');
+audio.setMenuBgm('menu');
 refreshDaily();
 let dailyTimer: number;
 function scheduleDailyRefresh(): void {
@@ -1459,6 +1512,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KART_DEBUG === '1') {
 
 if (import.meta.hot) import.meta.hot.dispose(() => {
   disposed = true;
+  cancelResultsBgm();
   clearTimeout(dailyTimer);
   garage?.destroy();
   replay?.destroy();

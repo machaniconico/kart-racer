@@ -59,6 +59,28 @@ describe('BGM patterns', () => {
   it('converts MIDI A4 to 440 Hz', () => {
     expect(midiToHz(69)).toBe(440);
   });
+
+  it.each(['menu', 'results'] as const)('arranges a complete four-bar %s loop', (track) => {
+    const preset = bgmPresetForTrack(track);
+    for (const part of [preset.lead, preset.bass, preset.harmony, preset.arp]) {
+      expect(part).toHaveLength(64);
+      expect(part.some(note => note > 0)).toBe(true);
+      expect(part.every(note => Number.isInteger(note) && note >= 0 && note <= 127)).toBe(true);
+    }
+    const plans = Array.from({ length: 64 }, (_, i) => stepNotePlan(track, i, false));
+    for (const drum of ['kick', 'snare', 'hat', 'openHat'] as const) {
+      expect(plans.some(plan => plan[drum])).toBe(true);
+    }
+    expect(stepNotePlan(track, 64, false)).toEqual(plans[0]);
+  });
+
+  it('gives the menu and results themes distinct melodies and grooves', () => {
+    const menu = bgmPresetForTrack('menu');
+    const results = bgmPresetForTrack('results');
+    expect(menu.lead).not.toEqual(results.lead);
+    expect(menu.bass).not.toEqual(results.bass);
+    expect(menu.kickSteps).not.toEqual(results.kickSteps);
+  });
 });
 
 function fakeAudio() {

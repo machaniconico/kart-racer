@@ -1,5 +1,8 @@
 import type { TrackId } from '../sim/types';
 
+export type MenuBgmId = 'menu' | 'results';
+export type BgmTrackId = TrackId | MenuBgmId;
+
 const STEPS_PER_BAR = 16;
 const STEPS = 4 * STEPS_PER_BAR;
 
@@ -129,11 +132,41 @@ const TRACK_STYLE: Readonly<Record<TrackId, keyof typeof PRESETS>> = {
   foundry: 'extreme', coral: 'bright',
 };
 
+const MENU_PRESETS = {
+  // F major: syncopated plucks over a bass line that pushes into each chord change.
+  menu: arrange({
+    bpm: 124, leadWave: 'triangle', leadLayer: 'sine', bassWave: 'triangle',
+    leadBars: [
+      [77,  0,  0, 72, 76,  0, 77,  0, 81,  0, 79,  0,  0, 76, 72,  0],
+      [ 0, 74,  0, 77,  0, 81, 77,  0, 82,  0, 79,  0, 77,  0,  0, 76],
+      [77,  0,  0, 72, 76,  0, 77,  0, 84,  0, 81,  0, 79,  0, 76,  0],
+      [79,  0,  0, 77, 74,  0, 70,  0, 72,  0,  0, 76, 79,  0, 76,  0],
+    ],
+    chords: [chord(41), chord(45, 3), chord(50, 3), chord(46), chord(41), chord(45, 3), chord(43, 3), chord(48)],
+    bassGroove: [0, -1, -1, 12, -1, 7, -1, 0, 0, -1, 7, -1, -1, 12, -1, 7],
+    arpOrder: [1, 0, 2, 3, 2, 1, 3, 2], kickSteps: [0, 4, 8, 11, 12],
+  }),
+  // G major: a rising fanfare with a high answer and a dominant pickup back to G.
+  results: arrange({
+    bpm: 128, leadWave: 'triangle', leadLayer: 'sawtooth', bassWave: 'triangle',
+    leadBars: [
+      [79,  0, 79,  0, 83, 86,  0,  0, 91,  0,  0, 86, 88,  0, 83,  0],
+      [84,  0, 84,  0, 88, 91,  0,  0, 90,  0,  0, 86, 81,  0, 86,  0],
+      [83,  0, 86,  0, 91,  0,  0, 86, 88,  0, 91,  0, 95,  0, 91,  0],
+      [84,  0, 88,  0,  0, 91, 88,  0, 86,  0, 81,  0, 86,  0, 90,  0],
+    ],
+    chords: [chord(43), chord(40, 3), chord(48), chord(50), chord(43), chord(40, 3), chord(48), chord(50)],
+    bassGroove: [0, -1, 7, -1, 12, -1, 7, -1, 0, -1, 7, -1, 12, -1, -1, 7],
+    arpOrder: [0, 1, 3, 2, 1, 2, 3, 2], kickSteps: [0, 4, 7, 8, 12],
+  }),
+} satisfies Record<MenuBgmId, BgmPreset>;
+
 export function midiToHz(midi: number): number {
   return 440 * 2 ** ((midi - 69) / 12);
 }
 
-export function bgmPresetForTrack(trackId: TrackId): BgmPreset {
+export function bgmPresetForTrack(trackId: BgmTrackId): BgmPreset {
+  if (trackId === 'menu' || trackId === 'results') return MENU_PRESETS[trackId];
   return PRESETS[TRACK_STYLE[trackId]];
 }
 
@@ -141,7 +174,7 @@ function stepDuration(preset: BgmPreset, finalLap: boolean): number {
   return 60 / (preset.bpm * (finalLap ? 1.12 : 1)) / 4;
 }
 
-export function stepNotePlan(trackId: TrackId, stepIndex: number, finalLap: boolean) {
+export function stepNotePlan(trackId: BgmTrackId, stepIndex: number, finalLap: boolean) {
   const preset = bgmPresetForTrack(trackId);
   const index = ((stepIndex % STEPS) + STEPS) % STEPS;
   const beatStep = index % STEPS_PER_BAR;
@@ -177,7 +210,7 @@ export class BgmSequencer {
   private nextTime = 0;
   private finalLap = false;
 
-  start(context: AudioContext, destination: AudioNode, trackId: TrackId): void {
+  start(context: AudioContext, destination: AudioNode, trackId: BgmTrackId): void {
     this.stop();
     if (context.state === 'closed') return;
     this.finalLap = false;
@@ -210,7 +243,7 @@ export class BgmSequencer {
     this.noiseBuffer = null;
   }
 
-  private schedule(context: AudioContext, trackId: TrackId): void {
+  private schedule(context: AudioContext, trackId: BgmTrackId): void {
     if (context.state === 'closed') this.stop();
     const bus = this.bus;
     if (!bus || context.state !== 'running') return;
