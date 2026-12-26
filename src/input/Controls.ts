@@ -3,11 +3,14 @@ import type { InputFrame, InputSource, RaceState } from '../sim/types';
 import { playerSteerToSim } from '../sim/steer';
 import { applySteerAssist } from './assist';
 
-type TouchAction = 'steer' | 'throttle' | 'brake' | 'drift' | 'item';
+type TouchAction = 'steer' | 'throttle' | 'brake' | 'drift' | 'item' | 'rearView';
 
+const REAR_VIEW_KEYS = new Set(['KeyB', 'KeyC']);
+const REAR_VIEW_BUTTONS = [8, 10, 11]; // Back/Select, L3, R3.
 const GAME_KEYS = new Set([
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'KeyE',
+  ...REAR_VIEW_KEYS,
 ]);
 const ITEM_KEYS = new Set(['ShiftLeft', 'ShiftRight', 'KeyE']);
 
@@ -52,6 +55,7 @@ export class Controls implements InputSource {
   private itemQueued = false;
   // A gamepad item button still held across reset() stays ignored until it is released.
   private gamepadItemSuppressed = false;
+  private readonly suppressedRearViewButtons = new Set<number>();
   // Previous frame state of gamepad menu buttons so presses fire once on the rising edge.
   private prevGamepadMenu = { confirm: false, cancel: false, pause: false };
   // After reset(), auto-repeat from an item key held across the reset must not re-arm useItem.
@@ -64,6 +68,7 @@ export class Controls implements InputSource {
     this.pad = root.querySelector<HTMLElement>('#steering-pad');
     this.knob = root.querySelector<HTMLElement>('#steering-knob');
     this.autoButton = root.querySelector<HTMLButtonElement>('#auto-accelerate');
+    const rearViewButton = root.querySelector<HTMLElement>('#rear-view');
     root.classList.toggle('touch-device', this.isTouch);
 
     this.listen(window, 'keydown', this.onKeyDown as EventListener);
@@ -73,7 +78,7 @@ export class Controls implements InputSource {
       if (document.hidden) this.reset();
     });
     this.listen(root, 'pointerdown', ((event: PointerEvent) => {
-      if (event.pointerType === 'touch') this.setTouchMode(true);
+      if (event.pointerType === 'touch' && event.target !== rearViewButton) this.setTouchMode(true);
     }) as EventListener, { capture: true });
     this.listen(root, 'contextmenu', (event) => {
       if (this.enabled) event.preventDefault();
@@ -93,6 +98,7 @@ export class Controls implements InputSource {
     this.bindPointer(root.querySelector<HTMLElement>('#accelerate'), 'throttle');
     this.bindPointer(root.querySelector<HTMLElement>('#brake'), 'brake');
     this.bindPointer(root.querySelector<HTMLElement>('#drift'), 'drift');
+    this.bindPointer(rearViewButton, 'rearView');
     const itemButton = root.querySelector<HTMLElement>('#use-item');
     this.bindPointer(itemButton, 'item');
     if (itemButton) {
@@ -116,6 +122,18 @@ export class Controls implements InputSource {
 
   get autoAccelerate(): boolean {
     return this.autoPreference ?? this.auto;
+  }
+
+  get rearView(): boolean {
+    if (!this.enabled) return false;
+    const pad = this.pickGamepad();
+    let gamepadHeld = false;
+    for (const index of REAR_VIEW_BUTTONS) {
+      if (!pad?.buttons[index]?.pressed) this.suppressedRearViewButtons.delete(index);
+      else if (!this.suppressedRearViewButtons.has(index)) gamepadHeld = true;
+    }
+    for (const key of REAR_VIEW_KEYS) if (this.keys.has(key)) return true;
+    return gamepadHeld || this.hasPointer('rearView');
   }
 
   setAutoAccelerate(value: boolean): void {
@@ -203,6 +221,12 @@ export class Controls implements InputSource {
     this.keys.clear();
     this.itemQueued = false;
     this.gamepadItemSuppressed = this.readGamepad().useItem;
+    // An already-held button must be released before it can rearm the camera after a reset.
+    const pad = this.pickGamepad();
+    this.suppressedRearViewButtons.clear();
+    for (const index of REAR_VIEW_BUTTONS) {
+      if (pad?.buttons[index]?.pressed) this.suppressedRearViewButtons.add(index);
+    }
     for (const key of ITEM_KEYS) this.repeatBlockedItemKeys.add(key);
     const held = [...this.pointers.entries()];
     this.pointers.clear();
@@ -235,8 +259,12 @@ export class Controls implements InputSource {
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || event.code === 'Tab') return;
     // Shift alone (e.g. Shift+Tab in a menu) is not gameplay while the race is not accepting input.
     if (!this.enabled && ITEM_KEYS.has(event.code) && event.code.startsWith('Shift')) return;
-    this.setTouchMode(false);
-    if (this.autoPreference === null) this.applyAutoAccelerate(false);
+    if (REAR_VIEW_KEYS.has(event.code)) {
+      if (event.repeat && !this.keys.has(event.code)) return;
+    } else {
+      this.setTouchMode(false);
+      if (this.autoPreference === null) this.applyAutoAccelerate(false);
+    }
     if (!this.enabled || !GAME_KEYS.has(event.code)) return;
     event.preventDefault();
     if (this.repeatBlockedItemKeys.has(event.code)) {

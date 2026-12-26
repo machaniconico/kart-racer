@@ -213,7 +213,7 @@ export class GameUI {
         </div>
         <aside class="title-help" aria-label="操作方法">
           <p class="help-heading">MAKE YOUR FIRST MOVE</p>
-          <div class="keyboard-help"><p><span><kbd>WASD</kbd><span class="or-text">/</span><kbd>↑ ← ↓ →</kbd></span><span>走る・曲がる</span></p><p><kbd>SPACE</kbd><span>ドリフト</span></p><p><span><kbd>SHIFT</kbd><span class="or-text">/</span><kbd>E</kbd></span><span>アイテム</span></p><p class="gamepad-help"><span><kbd>PAD</kbd></span><span>スティック / A・RT / X / RB・LB・Y / START</span></p></div>
+          <div class="keyboard-help"><p><span><kbd>WASD</kbd><span class="or-text">/</span><kbd>↑ ← ↓ →</kbd></span><span>走る・曲がる</span></p><p><kbd>SPACE</kbd><span>ドリフト</span></p><p><span><kbd>SHIFT</kbd><span class="or-text">/</span><kbd>E</kbd></span><span>アイテム</span></p><p><span><kbd>B</kbd><span class="or-text">/</span><kbd>C</kbd></span><span>うしろを見る</span></p><p class="gamepad-help"><span><kbd>PAD</kbd></span><span>スティック / A・RT / X / RB・LB・Y / START</span></p></div>
           <p class="touch-help">左手で曲がる。右手でドリフト。<br>アクセルは自動でも、手動でも。</p>
           <p class="drift-tip">ドリフトをためて、離すとターボ。</p>
         </aside>
@@ -223,6 +223,7 @@ export class GameUI {
       <section id="lobby-screen" class="screen lobby-screen" aria-label="ロビー" hidden></section>
 
       <section id="race-screen" class="screen race-screen" aria-label="レース" hidden>
+        <p id="rear-view-badge" class="rear-view-badge" aria-hidden="true" hidden>REAR VIEW</p>
         <div id="screen-flash" class="screen-flash" aria-hidden="true"></div>
         <div class="race-position" aria-label="順位とラップ"><div id="position-group" class="position-group"><span class="hud-eyebrow">POSITION</span><div><strong id="position-value">8</strong><span id="position-total" class="position-total">/ 8</span></div></div><div class="lap-group"><span class="hud-eyebrow">LAP</span><strong><span id="lap-value">1</span><span id="lap-total" class="lap-total"> / ${DEFAULT_LAPS}</span></strong></div></div>
         <div class="knockout-hud">
@@ -240,7 +241,7 @@ export class GameUI {
         <div id="speed-display" class="speed-display" data-boosting="false"><strong id="speed-value">0</strong><span>km/h</span><div id="drift-meter" class="drift-meter" data-stage="0"><div class="drift-meter-label"><span id="drift-label">MINI TURBO</span><span class="drift-levels">Ⅰ / Ⅱ</span></div><div class="drift-track"><div id="drift-fill" class="drift-fill"></div><i class="drift-threshold"></i></div></div></div>
         <div class="minimap"><span class="map-heading"><span id="minimap-course">${initialCourse}</span><b id="speed-badge" hidden>200cc</b><b id="mirror-badge" hidden>MIRROR</b></span><canvas id="minimap-canvas" width="360" height="256" aria-label="コース全体図。明るい枠のマーカーがあなたです。"></canvas><span class="map-you"><i></i>YOU</span></div>
         <div class="touch-controls" aria-label="タッチ操作">
-          <div class="steering-area"><button id="auto-accelerate" class="auto-button" type="button" aria-pressed="false"><span class="auto-indicator"></span>自動アクセル</button><div id="steering-pad" class="steering-pad" aria-label="左右にドラッグしてハンドル操作"><span class="steering-label">STEER</span><span class="steering-arrow left">‹</span><span class="steering-arrow right">›</span><div id="steering-knob" class="steering-knob"><span></span></div></div></div>
+          <div class="steering-area"><div class="steering-options"><button id="auto-accelerate" class="auto-button" type="button" aria-pressed="false"><span class="auto-indicator"></span>自動アクセル</button><button id="rear-view" class="auto-button rear-view-button" type="button" aria-label="長押ししている間、うしろを見る">うしろ</button></div><div id="steering-pad" class="steering-pad" aria-label="左右にドラッグしてハンドル操作"><span class="steering-label">STEER</span><span class="steering-arrow left">‹</span><span class="steering-arrow right">›</span><div id="steering-knob" class="steering-knob"><span></span></div></div></div>
           <div class="touch-actions"><button id="accelerate" class="touch-button accelerate-button" type="button" aria-label="アクセルを踏む">${icon('<path d="m6 14 6-6 6 6m-12 5 6-6 6 6"/>')}<span>アクセル</span></button><button id="brake" class="touch-button brake-button" type="button" aria-label="ブレーキを踏む">${icon('<path d="M6 8h12M6 15h12"/>')}<span>ブレーキ</span></button><button id="drift" class="touch-button drift-button" type="button" aria-label="長押ししてドリフト。離すとミニターボ">${driftIcon}<span>ドリフト</span></button><button id="use-item" class="touch-button item-button" type="button" aria-label="所持アイテムを使う"><span id="item-button-icon">${emptyItem}</span><span id="item-button-name">ITEM</span></button></div>
         </div>
       </section>
@@ -637,6 +638,11 @@ export class GameUI {
 
   hideDisconnected(): void {
     this.get('net-dialog').hidden = true;
+  }
+
+  setRearView(active: boolean): void {
+    const badge = this.get('rear-view-badge');
+    if (badge.hidden === active) badge.hidden = !active;
   }
 
   setPaused(paused: boolean): void {

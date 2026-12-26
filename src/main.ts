@@ -256,6 +256,11 @@ let garage: GarageUI | null = null;
 let replay: ReplayUI | null = null;
 let resultsBgmTimer: number | null = null;
 
+function setRearView(active: boolean): void {
+  renderer?.setRearView(active);
+  ui.setRearView(active);
+}
+
 function cancelResultsBgm(): void {
   if (resultsBgmTimer !== null) window.clearTimeout(resultsBgmTimer);
   resultsBgmTimer = null;
@@ -276,6 +281,7 @@ function fail(message: string): void {
   replay?.destroy();
   replay = null;
   controls.setEnabled(false);
+  setRearView(false);
   audio.suspend();
   ui.showError(message);
 }
@@ -435,6 +441,7 @@ function pause(value: boolean): void {
   accumulator = 0;
   lastTime = performance.now();
   controls.setEnabled(!value);
+  if (value) setRearView(false);
   ui.setPaused(value);
   if (value) audio.suspend();
   else {
@@ -447,6 +454,7 @@ function confirmLeave(value: boolean): void {
   if (screen !== 'race' || fatal || leaving === value) return;
   leaving = value;
   controls.setEnabled(!value);
+  if (value) setRearView(false);
   ui.setPaused(value);
 }
 
@@ -454,6 +462,7 @@ function title(): void {
   cancelResultsBgm();
   if (screen === 'race') audio.finishRace();
   screen = 'title';
+  setRearView(false);
   controls.mirrored = false;
   ui.setRaceVariant({});
   daily = null;
@@ -548,6 +557,7 @@ function finish(): void {
   ui.setReplayAvailable(!!replayData?.frames.length);
   screen = 'results';
   controls.setEnabled(false);
+  setRearView(false);
   audio.finishRace();
   cancelResultsBgm();
   resultsBgmTimer = window.setTimeout(() => {
@@ -648,6 +658,7 @@ function setLocal(next: typeof mode, id: number): void {
  */
 function recreateRenderer(id: number): void {
   if (!renderer || fatal) return;
+  setRearView(false);
   rendererBuilds++;
   // Kept although the WebGLRenderer is now reused (so its unpack state is three's own): resetting
   // to the defaults three assumes is harmless and guards against anything else touching the context.
@@ -1283,6 +1294,7 @@ function frame(now: number): void {
     quality.reset();
   }
   if (screen === 'replay' && replay && !fatal) {
+    setRearView(false);
     if (!replay.paused) sampleQuality(rawDeltaMs);
     drawReplay(replay, elapsed);
     frameId = requestAnimationFrame(frame);
@@ -1352,6 +1364,8 @@ function frame(now: number): void {
   const draw = rendererRebuild.frame(() => {
     if (screen === 'lobby' && renderer && !fatal && renderer.getTrackId() !== state.trackId) recreateRenderer(localId);
   });
+  const rearView = screen === 'race' && !paused && !replay && controls.rearView;
+  setRearView(rearView);
   if (!fatal && renderer && draw) {
     if (screen === 'race' && !paused) sampleQuality(rawDeltaMs);
     const alpha = mode === 'guest' ? guestAlpha : accumulator / FIXED_DT;

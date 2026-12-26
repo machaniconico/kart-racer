@@ -133,7 +133,7 @@ h1 span { color: var(--lime); }
 .title-record > strong { font-size: 10px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .title-help { position: absolute; right: 6%; bottom: 125px; width: 230px; font-size: 11px; text-shadow: 0 1px 3px var(--ink); }
 .help-heading { margin-bottom: 16px; font-size: 8px; font-weight: 750; letter-spacing: 2px; color: var(--lime); }
-.keyboard-help p { display: flex; justify-content: space-between; align-items: center; margin-top: 9px; }
+.keyboard-help p { display: flex; justify-content: space-between; align-items: center; margin-top: 5px; }
 .keyboard-help p > span:first-child { display: flex; align-items: center; gap: 5px; }
 .or-text { opacity: .85; font-size: 9px; }
 .drift-tip { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border-subtle); font-size: 10px; color: var(--text-label); }
@@ -170,6 +170,7 @@ h1 span { color: var(--lime); }
 .course-footnote { margin-left: auto; font-size: 8px; font-weight: 600; letter-spacing: 1.6px; opacity: .75; }
 
 .race-screen { pointer-events: none; text-shadow: 0 2px 10px #173d3580; touch-action: none; }
+.rear-view-badge { position: absolute; top: 108px; left: 50%; transform: translateX(-50%); padding: 2px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-pill); background: var(--surface-hud-strong); color: var(--white); font-size: 9px; font-weight: 750; line-height: 10px; letter-spacing: 1.5px; white-space: nowrap; }
 .race-position { position: absolute; top: 18px; left: 20px; display: flex; align-items: center; gap: 22px; padding: 10px 20px; background: var(--surface-hud); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-hud); }
 .race-position { isolation: isolate; }
 .race-position::before { content: ''; position: absolute; left: 6px; top: 10px; bottom: 10px; width: 3px; border-radius: var(--radius-pill); background: var(--lime); }
@@ -234,7 +235,10 @@ h1 span { color: var(--lime); }
 
 .touch-controls { display: none; position: absolute; inset: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .steering-area { position: absolute; bottom: 20px; left: 22px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.steering-options { display: flex; gap: 6px; }
 .auto-button { min-height: 44px; display: flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-hud); font-size: 10px; font-weight: 700; pointer-events: auto; }
+.rear-view-button { min-width: 44px; justify-content: center; white-space: nowrap; touch-action: none; }
+.rear-view-button.is-pressed { color: var(--lime); border-color: var(--lime); }
 .auto-button.active { color: var(--lime); border-color: var(--lime); }
 .auto-indicator { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-soft); }
 .auto-button.active .auto-indicator { background: var(--lime); }
@@ -394,6 +398,7 @@ h1 span { color: var(--lime); }
   /* M11-10: five columns keep twenty courses in four rows (5×44 + 4×5 = 240px fits a 320px phone with the 28px gutters). */
   .course-select { grid-template-columns: repeat(5, 44px); gap: 5px; }
   [data-screen="race"] .topbar { top: 18px; right: 16px; }
+  .rear-view-badge { top: 89px; padding-block: 1px; }
   .race-position { left: 12px; top: 14px; gap: 12px; padding: 8px 14px; }
   .position-group .hud-eyebrow, .lap-group .hud-eyebrow { font-size: 7px; }
   #position-value { font-size: 47px; }
@@ -480,6 +485,7 @@ h1 span { color: var(--lime); }
   .course-strip > div, .course-strip > div:first-child > span:last-child { gap: 3px; }
   .course-picker small { display: none; }
   [data-screen="race"] .topbar { top: 13px; right: max(16px, env(safe-area-inset-right)); }
+  .rear-view-badge { top: 102px; }
   .race-position { top: 10px; left: max(14px, env(safe-area-inset-left)); gap: 14px; padding: 6px 14px; }
   .hud-eyebrow { font-size: 7px; }
   #position-value { font-size: 45px; }

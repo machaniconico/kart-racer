@@ -171,6 +171,8 @@ export class GameRenderer {
   private readonly atmosphere: AtmosphereSystem | null;
   private elapsed = 0;
   private cameraReady = false;
+  private rearView = false;
+  private prevRearView = false;
   private lastMode = '';
   private lastFocusId?: number;
   private readonly speedLines: SpeedLines;
@@ -368,6 +370,10 @@ export class GameRenderer {
       ghost.wheels.forEach((wheel, index) => wheel.rotation.copy(oldGhost.wheels[index].rotation));
     }
     return visual;
+  }
+
+  setRearView(active: boolean): void {
+    this.rearView = active;
   }
 
   /** Builds (or disposes) the ghost kart; a course rebuild disposes it with the scene. */
@@ -603,6 +609,7 @@ export class GameRenderer {
       this.entities.delete(id);
     }
     const playerVisual = player ? this.kartVisuals[focusId] : undefined;
+    const lookingBack = mode === 'race' && this.rearView && !replay && !!playerVisual;
     let chaseStation: number | null = null;
     let shotFov: number | undefined;
     if (mode === 'garage' && playerVisual) {
@@ -636,35 +643,42 @@ export class GameRenderer {
       const playerPosition = playerVisual.root.position;
       // A respawn cuts the camera too. A rendered jump beyond any frame's travel also cuts (backstop
       // for a caller that lost the event), instead of sweeping across the gap.
-      if (respawned.has(focusId) || playerPosition.distanceTo(this.lastPlayerPosition) > TELEPORT_DISTANCE) {
+      if (lookingBack !== this.prevRearView || respawned.has(focusId)
+        || playerPosition.distanceTo(this.lastPlayerPosition) > TELEPORT_DISTANCE) {
         this.cameraReady = false;
       }
       this.lastPlayerPosition.copy(playerPosition);
       const heading = playerVisual.root.rotation.y;
       const swing = this.reducedMotion ? 0 : player.driftDirection * Math.min(player.driftTime, 1) * 1.1;
       const distance = this.reducedMotion ? 10 : 9.5 + Math.max(0, player.speed - 20) * 0.055;
-      const cameraX = playerPosition.x - Math.sin(heading) * distance + Math.cos(heading) * swing;
-      const cameraZ = playerPosition.z - Math.cos(heading) * distance - Math.sin(heading) * swing;
+      const direction = lookingBack ? -1 : 1;
+      const s = Math.sin(heading), c = Math.cos(heading);
+      const cameraX = playerPosition.x - direction * s * distance + direction * c * swing;
+      const cameraZ = playerPosition.z - direction * c * distance - direction * s * swing;
       this.desiredCamera.set(cameraX, chaseCameraY(this.track, cameraX, cameraZ, playerPosition.y, player.trackDistance), cameraZ);
       const here = sampleTrack(this.track, player.trackDistance);
-      const ahead = sampleTrack(this.track, player.trackDistance + LOOK_AHEAD_DISTANCE);
-      const alignment = Math.sin(heading) * here.tx + Math.cos(heading) * here.tz;
-      const lookTarget = lookAheadOffset(trackTurn(here.tx, here.tz, ahead.tx, ahead.tz), this.reducedMotion, alignment);
-      // +lateral along the track itself is (tz, -tx): (cos h, -sin h) with (sin h, cos h) = (tx, tz).
-      const blend = this.cameraReady ? 1 - Math.exp(-dt * 3) : 1;
-      this.lookAhead.x += (lookTarget * here.tz - this.lookAhead.x) * blend;
-      this.lookAhead.z += (-lookTarget * here.tx - this.lookAhead.z) * blend;
+      if (!lookingBack) {
+        const ahead = sampleTrack(this.track, player.trackDistance + LOOK_AHEAD_DISTANCE);
+        const alignment = s * here.tx + c * here.tz;
+        const lookTarget = lookAheadOffset(trackTurn(here.tx, here.tz, ahead.tx, ahead.tz), this.reducedMotion, alignment);
+        // +lateral along the track itself is (tz, -tx): (cos h, -sin h) with (sin h, cos h) = (tx, tz).
+        const blend = this.cameraReady ? 1 - Math.exp(-dt * 3) : 1;
+        this.lookAhead.x += (lookTarget * here.tz - this.lookAhead.x) * blend;
+        this.lookAhead.z += (-lookTarget * here.tx - this.lookAhead.z) * blend;
+      }
       const roadY = rollAt(this.track, player.trackDistance) === 0 ? here.y
         : surfaceHeightAt(this.track, player.trackDistance, player.lateralOffset);
-      this.desiredTarget.set(playerPosition.x + Math.sin(heading) * 6 + this.lookAhead.x,
-        lookTargetY(this.track, playerPosition.y, roadY, player.airTime > 0), playerPosition.z + Math.cos(heading) * 6 + this.lookAhead.z);
+      this.desiredTarget.set(playerPosition.x + direction * s * 6 + (lookingBack ? 0 : this.lookAhead.x),
+        lookTargetY(this.track, playerPosition.y, roadY, player.airTime > 0),
+        playerPosition.z + direction * c * 6 + (lookingBack ? 0 : this.lookAhead.z));
       chaseStation = player.trackDistance;
     }
+    this.prevRearView = lookingBack;
     const follow = this.cameraReady && shotFov === undefined ? 1 - Math.exp(-dt * CAMERA_FOLLOW_RATE) : 1;
     if (follow === 1) this.camera.position.copy(this.desiredCamera);
     else this.camera.position.lerp(this.desiredCamera, follow);
     if (chaseStation !== null && playerVisual) {
-      // The camera trails along the kart's travel; facing against the track, it trails ahead.
+      // The signed offset places the floor hint ahead of or behind the kart along the track.
       const kart = playerVisual.root.position, camera = this.camera.position;
       const heading = playerVisual.root.rotation.y;
       const along = (kart.x - camera.x) * Math.sin(heading) + (kart.z - camera.z) * Math.cos(heading);
@@ -701,7 +715,7 @@ export class GameRenderer {
       this.camera.rotateZ(shake.roll);
     }
     this.updateDust(state, respawned, aliveIds);
-    const opacity = !replay && kicking && driving ? slipstreamLineOpacity(
+    const opacity = !replay && !lookingBack && kicking && driving ? slipstreamLineOpacity(
       speedLineOpacity(player.speed, auto ? 1 : player.boostTime, this.reducedMotion), player.slipstreamTime, this.reducedMotion) : 0;
     this.speedLines.update(opacity, auto ? 'auto' : boost ? 'boost' : player && player.slipstreamTime > 0 ? 'slipstream' : 'normal', dt);
     this.course.sky.position.copy(this.camera.position);

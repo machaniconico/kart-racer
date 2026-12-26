@@ -96,15 +96,15 @@ function chase(id: TrackId, speed: number, from: number, to: number,
 }
 
 /**
- * Independent of the renderer's projection: the nearest road segment within the 60 m behind the
- * kart (the camera's own road), its banked height at the camera's offset.
+ * Independent of the renderer's projection: the nearest road segment on the camera's side of
+ * the kart, with a margin for curves and smoothing, and its banked height at the camera's offset.
  */
-function ownRoadBelow(track: Track, frame: ChaseFrame): number {
+function ownRoadBelow(track: Track, frame: ChaseFrame, lookingBack = false): number {
   let nearest = Infinity, height = NaN;
   for (let i = 0; i < track.samples.length; i++) {
     const a = track.samples[i]!, b = track.samples[(i + 1) % track.samples.length]!;
     const behind = wrapDistance(track, frame.distance - a.distance);
-    if (behind > 62 && behind < track.length - 8) continue;
+    if (behind > (lookingBack ? 20 : 62) && behind < track.length - (lookingBack ? 60 : 8)) continue;
     const dx = b.x - a.x, dz = b.z - a.z, lengthSquared = dx * dx + dz * dz;
     if (!lengthSquared) continue;
     const t = Math.max(0, Math.min(1, ((frame.camera.x - a.x) * dx + (frame.camera.z - a.z) * dz) / lengthSquared));
@@ -133,6 +133,73 @@ function steepest(track: Track): [number, number] {
 
 // Rounding between the renderer's projection and the brute-force reference.
 const EPSILON = 1e-6;
+
+describe('rear-view camera', () => {
+  it('snaps in both directions on the first frame and suppresses forward speed lines during the hold', () => {
+    const { renderer, state } = rig('meadow');
+    const kart = state.karts[0]!;
+    const track = getTrack('meadow');
+    const p = sampleTrack(track, 100);
+    state.phase = 'racing';
+    Object.assign(kart, { x: p.x, y: p.y, z: p.z, heading: Math.atan2(p.tx, p.tz), trackDistance: p.distance,
+      speed: 45, driftTime: 0.5, driftDirection: 1 });
+    const snapshot = captureRenderSnapshot(state);
+    const updateLines = vi.spyOn(renderer['speedLines'], 'update');
+    try {
+      renderer.update(state, snapshot, 1, DT, 'title');
+      renderer.update(state, snapshot, 1, DT, 'race');
+      const forward = renderer.getCameraPosition();
+      const forwardTarget = renderer['cameraTarget'].clone();
+      expect(updateLines.mock.lastCall?.[0]).toBeGreaterThan(0);
+
+      renderer.setRearView(true);
+      renderer.update(state, snapshot, 1, DT, 'race');
+      const back = renderer.getCameraPosition();
+      expect(back.x).toBeCloseTo(2 * p.x - forward.x, 8);
+      expect(back.z).toBeCloseTo(2 * p.z - forward.z, 8);
+      expect((back.x - p.x) * p.tx + (back.z - p.z) * p.tz).toBeGreaterThan(9);
+      const target = renderer['cameraTarget'];
+      expect(target.x).toBeCloseTo(p.x - p.tx * 6, 8);
+      expect(target.y).toBeCloseTo(p.y + LOOK_TARGET_LIFT, 8);
+      expect(target.z).toBeCloseTo(p.z - p.tz * 6, 8);
+      expect(updateLines.mock.lastCall?.[0]).toBe(0);
+
+      renderer.setRearView(false);
+      renderer.update(state, snapshot, 1, DT, 'race');
+      expect(renderer.getCameraPosition()).toEqual(forward);
+      expect(renderer['cameraTarget']).toEqual(forwardTarget);
+      expect(updateLines.mock.lastCall?.[0]).toBeGreaterThan(0);
+
+      renderer.setRearView(true);
+      renderer.update(state, snapshot, 1, DT, 'race', undefined, [], { mode: 'chase', focusKartId: 0 });
+      expect(renderer.getCameraPosition()).toEqual(forward);
+      expect(renderer['cameraTarget']).toEqual(forwardTarget);
+    } finally {
+      updateLines.mockRestore();
+      renderer.setRearView(false);
+      state.phase = 'countdown';
+    }
+  });
+
+  it('keeps the smoothed camera above the road while looking back on a steep climb', () => {
+    const track = getTrack('spire');
+    const { renderer } = rig('spire');
+    let climb = 0;
+    const rise = (d: number) => sampleTrack(track, d + 10).y - sampleTrack(track, d).y;
+    for (let d = 1; d < track.length; d++) if (rise(d) > rise(climb)) climb = d;
+    renderer.setRearView(true);
+    try {
+      const frames = chase('spire', 45, climb - 35, climb + 35);
+      expect(frames.some(frame => frame.desiredY > frame.kartY + CHASE_CAMERA_LIFT)).toBe(true);
+      for (const frame of frames) {
+        expect(frame.camera.y - ownRoadBelow(track, frame, true), `at ${frame.distance.toFixed(1)}`)
+          .toBeGreaterThanOrEqual(CHASE_ROAD_CLEARANCE - EPSILON);
+      }
+    } finally {
+      renderer.setRearView(false);
+    }
+  });
+});
 
 describe('chase camera height (GameRenderer.update path)', () => {
   it.each(TRACK_IDS)('%s keeps the smoothed camera ≥ 1.5 m over its own road, sampled under 1 m', id => {

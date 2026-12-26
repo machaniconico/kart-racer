@@ -25,7 +25,7 @@ class FakeElement extends EventTarget {
   querySelector(selector: string): FakeElement | null { return this.children.get(selector) ?? null; }
 }
 
-const IDS = ['steering-pad', 'steering-knob', 'auto-accelerate', 'accelerate', 'brake', 'drift', 'use-item'];
+const IDS = ['steering-pad', 'steering-knob', 'auto-accelerate', 'accelerate', 'brake', 'drift', 'use-item', 'rear-view'];
 
 function fire(target: EventTarget, type: string, props: Record<string, unknown> = {}): void {
   const event = new Event(type, { cancelable: true });
@@ -73,6 +73,84 @@ function screenRightFromControls(): number {
 
 const RIGHT = 0.5;
 const LEFT = -0.5;
+
+describe('Controls rear view', () => {
+  const rearPad = (index: number, pressed: boolean) => ({
+    connected: true,
+    axes: [0, 0],
+    buttons: Array.from({ length: 17 }, (_, i) => ({
+      pressed: i === index && pressed,
+      value: i === index && pressed ? 1 : 0,
+    })),
+  });
+
+  it.each(['KeyB', 'KeyC'])('holds and releases %s without changing the driving frame', code => {
+    const state = createRace(1);
+    state.phase = 'racing';
+    const frame = controls.sample(state, 0);
+    expect(frame).toEqual({ ...neutral, throttle: 1 });
+    fire(win, 'keydown', { code });
+    expect(controls.rearView).toBe(true);
+    expect(controls.sample(state, 0)).toEqual(frame);
+    fire(win, 'keyup', { code });
+    expect(controls.rearView).toBe(false);
+  });
+
+  it.each(['pointerup', 'pointercancel', 'lostpointercapture'])('releases the touch hold on %s', release => {
+    const button = root.children.get('#rear-view')!;
+    const pointer = { pointerType: 'touch', pointerId: 1 };
+    fire(button, 'pointerdown', pointer);
+    expect(controls.rearView).toBe(true);
+    expect(button.classes.has('is-pressed')).toBe(true);
+    fire(button, release, pointer);
+    expect(controls.rearView).toBe(false);
+    expect(button.classes.has('is-pressed')).toBe(false);
+  });
+
+  it.each([8, 10, 11])('holds and releases gamepad button %s without producing driving input', index => {
+    const state = createRace(1);
+    state.phase = 'racing';
+    controls.setAutoAccelerate(false);
+    gamepads = [rearPad(index, true)];
+    expect(controls.rearView).toBe(true);
+    expect(controls.sample(state, 0)).toEqual(neutral);
+    gamepads = [rearPad(index, false)];
+    expect(controls.rearView).toBe(false);
+  });
+
+  it.each(['reset', 'disable', 'blur', 'hide'])('clears all hold inputs on %s', action => {
+    const button = root.children.get('#rear-view')!;
+    fire(win, 'keydown', { code: 'KeyB' });
+    fire(button, 'pointerdown', { pointerType: 'touch', pointerId: 1 });
+    gamepads = [rearPad(8, true)];
+    expect(controls.rearView).toBe(true);
+
+    if (action === 'reset') controls.reset();
+    else if (action === 'disable') controls.setEnabled(false);
+    else if (action === 'blur') fire(win, 'blur');
+    else {
+      Object.assign(document, { hidden: true });
+      fire(document, 'visibilitychange');
+      Object.assign(document, { hidden: false });
+      fire(document, 'visibilitychange');
+    }
+    expect(controls.rearView).toBe(false);
+    expect(button.classes.has('is-pressed')).toBe(false);
+    if (action === 'disable') {
+      fire(win, 'keydown', { code: 'KeyC' });
+      fire(button, 'pointerdown', { pointerType: 'touch', pointerId: 2 });
+      expect(controls.rearView).toBe(false);
+      controls.setEnabled(true);
+    }
+
+    fire(win, 'keydown', { code: 'KeyB', repeat: true });
+    expect(controls.rearView).toBe(false);
+    gamepads = [rearPad(8, false)];
+    expect(controls.rearView).toBe(false);
+    gamepads = [rearPad(8, true)];
+    expect(controls.rearView).toBe(true);
+  });
+});
 
 describe('Controls steering direction (input -> sample -> sim)', () => {
   it.each([['ArrowRight'], ['KeyD']])('keyboard %s turns right on screen', (code) => {
