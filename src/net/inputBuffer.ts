@@ -23,7 +23,8 @@ function uint(value: number, max: number): boolean {
 function validInput(frame: InputFrame): boolean {
   return !!frame && Number.isFinite(frame.steer) && frame.steer >= -1 && frame.steer <= 1 &&
     Number.isFinite(frame.throttle) && frame.throttle >= 0 && frame.throttle <= 1 &&
-    typeof frame.brake === 'boolean' && typeof frame.drift === 'boolean' && typeof frame.useItem === 'boolean';
+    typeof frame.brake === 'boolean' && typeof frame.drift === 'boolean' && typeof frame.useItem === 'boolean' &&
+    (frame.rearThrow === undefined || typeof frame.rearThrow === 'boolean');
 }
 function validPacket(packet: InputPacket): boolean {
   return !!packet && uint(packet.slot, MAX_PLAYERS - 1) && uint(packet.raceId, 255) &&
@@ -35,7 +36,25 @@ function validPacket(packet: InputPacket): boolean {
 /** Analog axes use the canonical i8/127 and u8/255 wire lattice. */
 export function quantizeInput(frame: InputFrame): InputFrame {
   if (!validInput(frame)) throw new RangeError('Invalid input frame');
-  return { ...frame, steer: (Math.round(frame.steer * 127) || 0) / 127, throttle: Math.round(frame.throttle * 255) / 255 };
+  const { rearThrow, ...input } = frame;
+  return {
+    ...input, steer: (Math.round(frame.steer * 127) || 0) / 127, throttle: Math.round(frame.throttle * 255) / 255,
+    ...(rearThrow === true ? { rearThrow: true } : {}),
+  };
+}
+
+export const INPUT_FLAG_MASK = 0x0f;
+
+export function encodeInputFlags(frame: InputFrame): number {
+  return Number(frame.brake) | (Number(frame.drift) << 1) | (Number(frame.useItem) << 2) |
+    (Number(frame.rearThrow === true) << 3);
+}
+
+export function decodeInputFlags(flags: number): Omit<InputFrame, 'steer' | 'throttle'> {
+  return {
+    brake: (flags & 1) !== 0, drift: (flags & 2) !== 0, useItem: (flags & 4) !== 0,
+    ...(flags & 8 ? { rearThrow: true } : {}),
+  };
 }
 
 export function pack(packet: InputPacket): ArrayBuffer {
@@ -51,7 +70,7 @@ export function pack(packet: InputPacket): ArrayBuffer {
     const offset = INPUT_HEADER_BYTES + INPUT_FRAME_BYTES * index;
     view.setInt8(offset, Math.round(frame.steer * 127));
     view.setUint8(offset + 1, Math.round(frame.throttle * 255));
-    view.setUint8(offset + 2, Number(frame.brake) | (Number(frame.drift) << 1) | (Number(frame.useItem) << 2));
+    view.setUint8(offset + 2, encodeInputFlags(frame));
   });
   return buffer;
 }
@@ -69,9 +88,9 @@ export function unpack(data: unknown): InputPacket | null {
     const offset = INPUT_HEADER_BYTES + INPUT_FRAME_BYTES * index;
     const steer = view.getInt8(offset);
     const flags = view.getUint8(offset + 2);
-    if (steer === -128 || (flags & ~7) !== 0) return null;
+    if (steer === -128 || (flags & ~INPUT_FLAG_MASK) !== 0) return null;
     packet.frames.push({ steer: steer / 127, throttle: view.getUint8(offset + 1) / 255,
-      brake: (flags & 1) !== 0, drift: (flags & 2) !== 0, useItem: (flags & 4) !== 0 });
+      ...decodeInputFlags(flags) });
   }
   return packet;
 }

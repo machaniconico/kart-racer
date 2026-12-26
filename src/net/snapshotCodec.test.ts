@@ -591,7 +591,7 @@ describe('snapshot codec', () => {
       view => view.setFloat32(29, Infinity, true), view => view.setInt8(29 + 16, -128),
       view => view.setFloat32(29 + 29, -2, true), view => view.setInt8(29 + 39, 2),
       view => view.setUint8(29 + 44, 255), view => view.setUint8(29 + 45, 128),
-      view => view.setInt8(29 + 46, -128), view => view.setUint8(29 + 48, 8),
+      view => view.setInt8(29 + 46, -128), view => view.setUint8(29 + 48, 16),
       view => view.setUint8(29 + 55, 61 << 2), view => view.setUint8(29 + 56, 128),
       view => view.setUint8(ENTITY_OFFSET, 255), view => view.setUint8(ENTITY_OFFSET + 3, 8),
       view => view.setUint8(ENTITY_OFFSET + 20, 8), view => view.setFloat32(ENTITY_OFFSET + 21, NaN, true),
@@ -710,6 +710,7 @@ describe('protocol layout fingerprint', () => {
       21: '7e324022',
       22: '7e324022',
       23: '7e324022',
+      24: '7e324022',
     };
     expect(SNAPSHOT_LAYOUT.slice(0, 2)).toEqual([KART_EFFECT_LAYOUT, ENTITY_KINDS]);
     expect(fingerprint(SNAPSHOT_LAYOUT)).toBe(LAYOUT_FINGERPRINT);
@@ -756,6 +757,7 @@ describe('protocol layout fingerprint', () => {
     pinned[21] = 3518264304; // Includes CourseTraits.
     pinned[22] = 694804409;
     pinned[23] = 232296446;
+    pinned[24] = 232296446;
     const legacy = definitions.map(({ traits: _traits, ...def }) => def);
     // Traits are part of the v21 handshake; historical pins still protect legacy geometry and physics.
     expect(Number.parseInt(fingerprint(legacy.slice(0, 20)), 16)).toBe(pinned[19]);

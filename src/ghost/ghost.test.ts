@@ -100,7 +100,7 @@ describe('ghost input codec', () => {
   it('rejects corrupt base64, truncated tuples/varints, invalid flags and run lengths', () => {
     const base64 = (bytes: number[]) => btoa(String.fromCharCode(...bytes));
     for (const bytes of [[0], [0, 255, 0], [0, 255, 0, 128], [0, 255, 0, 0],
-      [0, 255, 0, 2], [128, 255, 0, 1], [0, 255, 8, 1], [0, 255, 0, 128, 128, 128, 128, 128, 0]]) {
+      [0, 255, 0, 2], [128, 255, 0, 1], [0, 255, 16, 1], [0, 255, 0, 128, 128, 128, 128, 128, 0]]) {
       expect(() => decodeFrames(base64(bytes), 1)).toThrow();
     }
     expect(() => decodeFrames('!bad!', 1)).toThrow();

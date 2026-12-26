@@ -4,7 +4,7 @@ import type { RosterPlayer } from './session';
 export type { InputFrame, RaceEvent, RaceState } from '../sim/types';
 export type { RosterPlayer } from './session';
 
-export const PROTOCOL_VERSION = 23;
+export const PROTOCOL_VERSION = 24;
 export const ROOM_PREFIX = `pcircuit-v${PROTOCOL_VERSION}-`;
 // Kept local: the net core may only type-import from sim (sim/types CPU_LEVELS is the source of truth).
 const CPU_LEVELS: readonly CpuLevel[] = ['easy', 'normal', 'hard'];

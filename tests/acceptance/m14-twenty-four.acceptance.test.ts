@@ -669,9 +669,9 @@ describe('m14: net protocol', () => {
     kind: slot === 0 ? 'host' : slot === 1 ? 'guest' : 'cpu', connected: slot < 2,
   }));
 
-  it('bumps the protocol to 23 and renames rooms', () => {
-    expect(PROTOCOL_VERSION).toBe(23);
-    expect(ROOM_PREFIX).toBe('pcircuit-v23-');
+  it('bumps the protocol to 24 and renames rooms', () => {
+    expect(PROTOCOL_VERSION).toBe(24);
+    expect(ROOM_PREFIX).toBe('pcircuit-v24-');
   });
 
   it('mirrors the sim course list with foundry and coral last', () => {

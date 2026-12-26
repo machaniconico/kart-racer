@@ -125,6 +125,7 @@ function normalizeInput(input: InputFrame | undefined): InputFrame {
     steer: Number.isFinite(input?.steer) ? Math.max(-1, Math.min(1, input!.steer)) : 0,
     throttle: Number.isFinite(input?.throttle) ? Math.max(0, Math.min(1, input!.throttle)) : 0,
     brake: input?.brake === true, drift: input?.drift === true, useItem: input?.useItem === true,
+    ...(input?.rearThrow === true ? { rearThrow: true } : {}),
   };
 }
 

@@ -137,8 +137,9 @@ describe('control protocol', () => {
   });
 
   it('isolates protocol v23 rooms from earlier versions', () => {
-    expect(PROTOCOL_VERSION).toBe(23);
-    expect(ROOM_PREFIX).toBe('pcircuit-v23-');
+    expect(PROTOCOL_VERSION).toBe(24);
+    expect(ROOM_PREFIX).toBe('pcircuit-v24-');
+    expect(fromPeerId('pcircuit-v23-AB2X')).toBeNull();
     expect(fromPeerId('pcircuit-v22-AB2X')).toBeNull();
     expect(fromPeerId('pcircuit-v21-AB2X')).toBeNull();
     expect(fromPeerId('pcircuit-v20-AB2X')).toBeNull();
@@ -624,7 +625,7 @@ describe('input packets and host buffer', () => {
     for (const invalid of [null, 'x', new ArrayBuffer(0), pack(packet).slice(0, 10), new ArrayBuffer(12)]) {
       expect(unpack(invalid)).toBeNull();
     }
-    for (const [offset, value] of [[0, 2], [1, 8], [7, 0], [7, 5], [8, 128], [10, 8]]) {
+    for (const [offset, value] of [[0, 2], [1, 8], [7, 0], [7, 5], [8, 128], [10, 16]]) {
       const bytes = pack(packet);
       new DataView(bytes).setUint8(offset, value);
       expect(unpack(bytes)).toBeNull();

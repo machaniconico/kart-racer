@@ -1,5 +1,5 @@
 import type { SpeedClass } from './speedClass';
-import type { ItemType, KartEffects, ProjectileKind, TrapKind } from './itemTypes';
+import type { ItemType, KartEffects, ProjectileKind, ProjectileState, TrapKind } from './itemTypes';
 import type { KartClass } from './kartClasses';
 export type { SpeedClass } from './speedClass';
 export type { ItemType } from './itemTypes';
@@ -10,6 +10,8 @@ export interface InputFrame {
   brake: boolean;
   drift: boolean;
   useItem: boolean;
+  /** Rear-throw request; only `true` is meaningful. Absent in canonical frames when not active. */
+  rearThrow?: boolean;
 }
 
 export interface InputSource {
@@ -79,7 +81,7 @@ export interface KartState extends Pose {
   lastBand: number;
 }
 export interface ItemBox extends Pose { id: number; respawnTime: number }
-export interface Projectile extends Pose {
+export interface Projectile extends Pose, ProjectileState {
   kind: ProjectileKind;
   id: number; ownerId: number; life: number; bounces: number;
 }

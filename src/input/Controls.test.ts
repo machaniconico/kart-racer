@@ -84,14 +84,14 @@ describe('Controls rear view', () => {
     })),
   });
 
-  it.each(['KeyB', 'KeyC'])('holds and releases %s without changing the driving frame', code => {
+  it.each(['KeyB', 'KeyC'])('holds and releases %s with a rear throw request', code => {
     const state = createRace(1);
     state.phase = 'racing';
     const frame = controls.sample(state, 0);
     expect(frame).toEqual({ ...neutral, throttle: 1 });
     fire(win, 'keydown', { code });
     expect(controls.rearView).toBe(true);
-    expect(controls.sample(state, 0)).toEqual(frame);
+    expect(controls.sample(state, 0)).toEqual({ ...frame, rearThrow: true });
     fire(win, 'keyup', { code });
     expect(controls.rearView).toBe(false);
   });
@@ -113,7 +113,7 @@ describe('Controls rear view', () => {
     controls.setAutoAccelerate(false);
     gamepads = [rearPad(index, true)];
     expect(controls.rearView).toBe(true);
-    expect(controls.sample(state, 0)).toEqual(neutral);
+    expect(controls.sample(state, 0)).toEqual({ ...neutral, rearThrow: true });
     gamepads = [rearPad(index, false)];
     expect(controls.rearView).toBe(false);
   });

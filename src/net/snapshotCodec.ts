@@ -2,7 +2,7 @@ import { createKartEffects, ENTITY_KINDS, KART_EFFECT_LAYOUT } from '../sim/item
 import type { ItemType, ProjectileState } from '../sim/itemTypes';
 import { FIXED_DT } from '../sim/race';
 import type { InputFrame, KartState, Projectile, RaceState, Trap } from '../sim/types';
-import { NEUTRAL_INPUT, quantizeInput } from './inputBuffer';
+import { decodeInputFlags, encodeInputFlags, INPUT_FLAG_MASK, NEUTRAL_INPUT, quantizeInput } from './inputBuffer';
 import { isRaceState, MAX_PLAYERS, PacketKind } from './protocol';
 
 // All multibyte fields are little endian. The fixed layout uses
@@ -152,7 +152,7 @@ export function encodeSnapshot(
     const input = inputs[kart.id];
     view.setInt8(offset + 46, Math.round(input.steer * 127));
     view.setUint8(offset + 47, Math.round(input.throttle * 255));
-    view.setUint8(offset + 48, Number(input.brake) | (Number(input.drift) << 1) | (Number(input.useItem) << 2));
+    view.setUint8(offset + 48, encodeInputFlags(input));
     for (const field of KART_EFFECT_LAYOUT) {
       const index = offset + 49 + field.byteOffset;
       // A positive authoritative timer proves activation, even for a manually seeded state.
@@ -217,7 +217,7 @@ export function decodeSnapshot(data: unknown, template: RaceState): Snapshot | n
     const item = ITEMS[view.getUint8(offset + 44)];
     const finishTime = view.getFloat32(offset + 29, true);
     const driftDirection = view.getInt8(offset + 39);
-    if ((flags & ~FLAG_MASK) !== 0 || (inputFlags & ~7) !== 0 || steer === -128 || inputSteer === -128 ||
+    if ((flags & ~FLAG_MASK) !== 0 || (inputFlags & ~INPUT_FLAG_MASK) !== 0 || steer === -128 || inputSteer === -128 ||
       item === undefined || ![-1, 0, 1].includes(driftDirection) || (finishTime < 0 && finishTime !== -1)) return null;
     const kart: KartState = {
       ...base, lapTimes: [...base.lapTimes], effects: createKartEffects(),
@@ -246,7 +246,7 @@ export function decodeSnapshot(data: unknown, template: RaceState): Snapshot | n
       (view.getUint8(offset + 56) & 0x80) !== 0) return null;
     state.karts.push(kart);
     lastAppliedInput.push({ steer: inputSteer / 127, throttle: view.getUint8(offset + 47) / 255,
-      brake: (inputFlags & 1) !== 0, drift: (inputFlags & 2) !== 0, useItem: (inputFlags & 4) !== 0 });
+      ...decodeInputFlags(inputFlags) });
   }
   state.boxes = template.boxes.map((box, index) => ({ ...box, respawnTime: view.getUint8(BOX_OFFSET + index) / 50 }));
   const ids = new Set<number>();

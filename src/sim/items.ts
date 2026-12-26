@@ -126,7 +126,7 @@ export function useItem(state: RaceState, kart: KartState, input: InputFrame): v
     return;
   }
   const track = getTrack(state.trackId);
-  const backwards = input.brake && (item === 'bolt' || item === 'bomb');
+  const barrier = item === 'barrier';
   if (item === 'barrier') {
     // Also initialize a barrier assigned directly by a replay/debug fixture.
     if (kart.effects.orbitCount === 0) {
@@ -136,6 +136,8 @@ export function useItem(state: RaceState, kart: KartState, input: InputFrame): v
     item = kart.effects.orbitKind === 1 ? 'trap' : 'bolt';
     consumeOrbit(kart);
   } else if (item !== 'tripleDash' && item !== 'rapidDash') kart.item = null;
+  const backwards = (item === 'bolt' || item === 'bomb') &&
+    (input.rearThrow === true || (!barrier && input.brake));
   state.events.push({ type: 'use', kartId: kart.id });
   if (item === 'dash') giveBoost(state, kart, 1.9);
   else if (item === 'tripleDash') {

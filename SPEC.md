@@ -1373,3 +1373,12 @@ M8 から送られた保守項目を片づけた。wire・`PROTOCOL_VERSION`・`
 | `buildCourse.test.ts` の RENDER_BASELINE | 動いた: 4 コースを実測（spire の drawCalls / triangles を除く）。`scaffoldIds()` のガードを追加 |
 | タイトルの golden | 動く予定: `title-twenty-courses.png`（未採取） |
 | sim 指紋（旧 16 コース）、`LAYOUT_FINGERPRINT` aa03c454、旧 16 コースの TrackDef / BASELINE | 不変 |
+
+## R3 後方投げとプロトコル v24
+
+「うしろを見る」を押したまま、ボルト・ボムはアイテムボタンを離した瞬間、オービットガードのボルトは押した瞬間に後方へ発射する。リアビュー自体は加減速に影響しない。ブレーキだけで後方に投げられるのは従来どおり単体のボルトとボム。
+
+- 入力パケットとスナップショットの `lastAppliedInput` で、入力 flags の bit 3（`0x08`）を `rearThrow` に割り当てたため、`PROTOCOL_VERSION` を 23 から 24 に更新した。旧版とは部屋が分かれるため、オンライン対戦ではホストとゲストの両方が新しいページを開く必要がある。
+- バイト配置とコース定義に変更はなく、`LAYOUT_FINGERPRINT` は `7e324022`、`COURSE_FINGERPRINT` は `232296446` のまま。
+- ゴーストも同じ bit 3 を使い、`GHOST_FORMAT` は 1 のまま。新版は旧データを読めるが、旧版は bit 3 が立ったデータを読めない。
+- 通信が途切れてリリース時の入力が届かず、最後の入力を保持する 10 tick を超えると、ニュートラル入力で構えが解けて前方に発射される。

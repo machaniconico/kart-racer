@@ -10,6 +10,7 @@ export function quantizeInput(frame: InputFrame): InputFrame {
     steer: Math.round(clamp(frame.steer, -1, 1) * 127) / 127 || 0,
     throttle: Math.round(clamp(frame.throttle, 0, 1) * 255) / 255 || 0,
     brake: frame.brake, drift: frame.drift, useItem: frame.useItem,
+    ...(frame.rearThrow === true ? { rearThrow: true } : {}),
   };
 }
 
@@ -34,7 +35,8 @@ export function encodeFrames(frames: InputFrame[]): string {
       !Number.isInteger(nextThrottle) || nextThrottle < 0 || nextThrottle > 255) {
       throw new RangeError('Ghost input is outside its byte range');
     }
-    const nextFlags = Number(frame.brake) | (Number(frame.drift) << 1) | (Number(frame.useItem) << 2);
+    const nextFlags = Number(frame.brake) | (Number(frame.drift) << 1) | (Number(frame.useItem) << 2) |
+      (Number(frame.rearThrow === true) << 3);
     if (run > 0 && steer === nextSteer && throttle === nextThrottle && flags === nextFlags) {
       run++;
     } else {
@@ -59,7 +61,7 @@ export function decodeFrames(text: string, ticks: number): InputFrame[] {
     const steerByte = binary.charCodeAt(offset++);
     const throttle = binary.charCodeAt(offset++);
     const flags = binary.charCodeAt(offset++);
-    if (steerByte === 128 || flags > 7) throw new Error('Invalid ghost input tuple');
+    if (steerByte === 128 || flags > 15) throw new Error('Invalid ghost input tuple');
     let run = 0, multiplier = 1, byte: number;
     do {
       if (offset >= binary.length || multiplier > 2 ** 28) throw new Error('Invalid ghost run length');
@@ -72,6 +74,7 @@ export function decodeFrames(text: string, ticks: number): InputFrame[] {
       steer: (steerByte > 127 ? steerByte - 256 : steerByte) / 127,
       throttle: throttle / 255,
       brake: (flags & 1) !== 0, drift: (flags & 2) !== 0, useItem: (flags & 4) !== 0,
+      ...(flags & 8 ? { rearThrow: true } : {}),
     };
     for (let i = 0; i < run; i++) frames.push({ ...frame });
   }

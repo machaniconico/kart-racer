@@ -204,6 +204,7 @@ export class Controls implements InputSource {
       brake,
       drift: this.keys.has('Space') || this.hasPointer('drift') || gamepad.drift,
       useItem: this.itemQueued || this.itemHeld() || gamepad.useItem,
+      ...(this.rearView ? { rearThrow: true } : {}),
     };
     this.itemQueued = false;
     const kart = state.karts.find((candidate) => candidate.id === kartId);
