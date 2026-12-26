@@ -728,6 +728,12 @@ describe('GameUI B5 presentation', () => {
     const delays = rows.filter(row => row.animate.mock.calls.length).map(row => (row.animate.mock.calls[0] as unknown as [unknown, { delay: number }])[1].delay);
     expect(delays.slice(0, 3)).toEqual([0, RESULT_ROW_STAGGER_MS, 2 * RESULT_ROW_STAGGER_MS]);
     expect(confetti.start).toHaveBeenCalledTimes(1);
+    expect(confetti.start).toHaveBeenCalledWith(expect.anything(), { gold: false });
+  });
+
+  it('uses the gold confetti variant for a win', () => {
+    finish(false, 1);
+    expect(confetti.start).toHaveBeenCalledExactlyOnceWith(expect.anything(), { gold: true });
   });
 
   it('launches confetti only for the top three and never under reduced motion', () => {

@@ -170,6 +170,7 @@ export class GameRenderer {
   private readonly course: Course;
   private readonly atmosphere: AtmosphereSystem | null;
   private elapsed = 0;
+  private resultsOrbit = 0;
   private cameraReady = false;
   private rearView = false;
   private prevRearView = false;
@@ -468,7 +469,7 @@ export class GameRenderer {
     this.plasma.clear();
     const view = replay ? `replay-${replay.mode}-${focusId}` : mode;
     const modeChanged = view !== this.lastMode || replay?.cut;
-    if (modeChanged) { this.cameraReady = false; this.lastMode = view; }
+    if (modeChanged) { this.cameraReady = false; this.lastMode = view; this.resultsOrbit = 0; }
     const focusChanged = focusId !== this.lastFocusId;
     this.lastFocusId = focusId;
     if (replay?.cut) {
@@ -488,7 +489,8 @@ export class GameRenderer {
     let focusPitch = 0;
     for (const kart of state.karts) {
       const visual = this.ensureKartVisual(kart.id, kart.color, kart.kartClass ?? 'balanced');
-      visual.root.visible = mode === 'garage' ? kart.id === this.localKartId : !aliveIds || aliveIds.has(kart.id);
+      visual.root.visible = mode === 'garage' ? kart.id === this.localKartId
+        : !aliveIds || aliveIds.has(kart.id) || (mode === 'results' && !replay && kart.id === this.localKartId);
       if (!visual.root.visible) continue;
       const fell = respawned.has(kart.id);
       const prev = fell ? kart : previous.karts[kart.id] ?? kart;
@@ -610,6 +612,7 @@ export class GameRenderer {
     }
     const playerVisual = player ? this.kartVisuals[focusId] : undefined;
     const lookingBack = mode === 'race' && this.rearView && !replay && !!playerVisual;
+    const resultsHero = mode === 'results' && !replay && !!playerVisual;
     let chaseStation: number | null = null;
     let shotFov: number | undefined;
     if (mode === 'garage' && playerVisual) {
@@ -626,6 +629,18 @@ export class GameRenderer {
       this.desiredCamera.copy(shot.position);
       this.desiredTarget.copy(shot.target);
       shotFov = shot.fov;
+    } else if (resultsHero && player) {
+      const { position: p, rotation } = playerVisual.root;
+      if (this.reducedMotion) this.resultsOrbit = 0;
+      else if (!modeChanged) this.resultsOrbit = (this.resultsOrbit + dt * 0.32) % (2 * Math.PI);
+      const heading = rotation.y + THREE.MathUtils.degToRad(32) + this.resultsOrbit;
+      const dx = Math.sin(heading) * 6.2, dz = Math.cos(heading) * 6.2;
+      const here = sampleTrack(this.track, player.trackDistance);
+      const station = player.trackDistance + dx * here.tx + dz * here.tz;
+      const y = chaseCameraFloor(this.track, p.x + dx, p.y + 2.35, p.z + dz, station);
+      this.desiredCamera.set(p.x + dx, y, p.z + dz);
+      this.desiredTarget.set(p.x + Math.sin(rotation.y) * 0.35, p.y + 0.95, p.z + Math.cos(rotation.y) * 0.35);
+      shotFov = 48;
     } else if (mode === 'title' && playerVisual) {
       // Keep the selected model clear of the title controls, not at the back of the wide lobby shot.
       const p = playerVisual.root.position;
@@ -695,12 +710,26 @@ export class GameRenderer {
       ? boostFov(replay && modeChanged ? BASE_FOV : this.camera.fov, { boostTime: player.boostTime, phase: state.phase, reducedMotion: this.reducedMotion }, dt)
       : BASE_FOV);
     // Fit the whole kart even when the preview is narrower than the car is long.
-    const zoom = mode === 'garage' ? Math.min(1, this.camera.aspect / 1.55) : 1;
+    const aspect = this.camera.aspect;
+    // Match the responsive results card breakpoints in finish.css.
+    const height = this.canvas.clientHeight || window.innerHeight || 0;
+    const sideBySide = aspect >= 1.2 && height >= 481;
+    const shortLandscape = aspect > 1 && height > 0 && height <= 480;
+    const zoom = mode === 'garage' ? Math.min(1, aspect / 1.55)
+      : resultsHero && !sideBySide && !shortLandscape ? Math.min(0.85, aspect / 0.74) : 1;
     if (fov !== this.camera.fov || zoom !== this.camera.zoom) {
       this.camera.fov = fov;
       this.camera.zoom = zoom;
       this.camera.updateProjectionMatrix();
     }
+    if (resultsHero && aspect > 0 && !shortLandscape) {
+      const x = sideBySide ? aspect / 4 : 0;
+      const y = sideBySide ? 0 : 0.22;
+      const view = this.camera.view;
+      if (!view?.enabled || view.width !== aspect || view.offsetX !== x || view.offsetY !== y) {
+        this.camera.setViewOffset(aspect, 1, x, y, aspect, 1);
+      }
+    } else if (this.camera.view?.enabled) this.camera.clearViewOffset();
     const boost = !!(driving && player && player.boostTime > 0);
     if (!boost) this.superBoost = false;
     const auto = this.superBoost || !!(driving && player && player.effects.autoTime > 0);

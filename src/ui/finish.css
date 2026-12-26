@@ -1,9 +1,46 @@
 /* Countdown / finish presentation. Motion itself runs through the Web Animations API and is skipped under reduced motion. */
 .countdown-display[data-count="3"], .countdown-display[data-count="2"], .countdown-display[data-count="1"] { color: var(--warn); }
 .countdown-display[data-count="go"] { color: var(--lime); text-shadow: 0 5px 0 var(--ink), 0 0 48px #d8ff75cc; }
+#results-screen { align-items: flex-end; padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); background: linear-gradient(transparent 30%, var(--scrim)); }
+#results-screen .results-content { max-height: 60%; }
+/* 順位表が長くてもボタンはカード下端に残す（下の影はカードの padding を覆う）。 */
+#results-screen .result-actions { position: sticky; bottom: 0; z-index: 1; margin-top: 8px; padding-top: 8px; background: var(--surface-card); box-shadow: 0 32px 0 var(--surface-card); }
+@media (max-width: 700px) and (orientation: portrait) {
+  #results-screen .result-actions { grid-template-columns: 1fr 1fr; }
+}
+/* 右寄せカードは .topbar（#mute, z-index 4）の下から始める。 */
+@media (min-aspect-ratio: 6/5) and (min-height: 481px) {
+  #results-screen { align-items: center; justify-content: flex-end; padding-top: calc(max(34px, env(safe-area-inset-top)) + 54px); background: linear-gradient(90deg, transparent 30%, var(--scrim)); }
+  #results-screen .results-content { display: block; width: min(48%, 600px); max-height: 100%; }
+}
+/* 低い横画面は style.css の 2 列グリッドを活かす（上端は topbar 16px + ボタン 44px を避ける）。 */
+@media (max-height: 480px) and (orientation: landscape) {
+  #results-screen { align-items: center; padding-top: calc(max(16px, env(safe-area-inset-top)) + 50px); }
+  #results-screen .results-content { max-height: 100%; }
+  #results-screen .result-actions { margin-top: 6px; padding-top: 0; box-shadow: none; }
+  /* 3〜4 ボタン（リプレイ・ゴースト共有）は 1 行に並べて画面内に収める。 */
+  #results-screen .result-actions:has(> :is(#watch-replay, #share-ghost):not([hidden])) { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+}
 .result-position[data-ordinal]::after { content: attr(data-ordinal); display: block; font-size: 14px; font-weight: 800; letter-spacing: 1px; text-align: right; }
+.result-position[data-rank="1"] { --podium-metal: var(--gold); }
+.result-position[data-rank="2"] { --podium-metal: var(--silver); }
+.result-position[data-rank="3"] { --podium-metal: var(--bronze); }
+.result-position:is([data-rank="1"], [data-rank="2"], [data-rank="3"]) {
+  position: relative; isolation: isolate; overflow: hidden; padding: 4px 9px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(150deg, var(--white), var(--podium-metal) 58%);
+}
+.result-position:is([data-rank="1"], [data-rank="2"], [data-rank="3"])::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(115deg, transparent 35%, #fff8 50%, transparent 65%);
+  animation: podium-shine 820ms 360ms ease-out both;
+}
+@keyframes podium-shine {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
 .confetti-canvas { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5; }
 @media (prefers-reduced-motion: reduce) {
-  .confetti-canvas { display: none; }
+  .confetti-canvas, .result-position::before { display: none; }
   .countdown-display, .result-position, .leaderboard-row { transition: none !important; animation: none !important; }
 }

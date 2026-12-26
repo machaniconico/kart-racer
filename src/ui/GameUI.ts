@@ -986,10 +986,12 @@ export class GameUI {
     this.text('result-laps', ko ? `ノックアウト · 最終順位 ${rank}位 / ${order.length}台` : lapResults.join('   /   '));
     if (!timeAttack) this.setBest(best);
     this.show('results');
+    this.cancelConfetti?.();
+    this.cancelConfetti = null;
     if (!reduced) {
       this.play(positionEl, [{ transform: 'translateY(48px)', opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }],
         { duration: FINISH_SLIDE_MS, easing: 'ease-out' });
-      if (didFinish && !timeAttack && rank <= 3) this.cancelConfetti = startConfetti(this.results);
+      if (didFinish && !timeAttack && rank <= 3) this.cancelConfetti = startConfetti(this.results, { gold: rank === 1 });
     }
   }
 

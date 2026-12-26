@@ -42,7 +42,7 @@ const fakeWebGL = () => ({
   shadowMap: {}, outputColorSpace: '', info: { render: { calls: 0 }, programs: [] },
   setClearColor() {}, setPixelRatio() {}, setSize() {}, render() {}, dispose() {},
 }) as unknown as THREE.WebGLRenderer;
-const canvas = { clientWidth: 640, clientHeight: 360 } as HTMLCanvasElement;
+const canvas = { clientWidth: 1280, clientHeight: 720 } as HTMLCanvasElement;
 const renderers = new Map<TrackId, { renderer: GameRenderer; state: RaceState }>();
 beforeAll(() => {
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false }), devicePixelRatio: 1 });
@@ -99,7 +99,7 @@ function chase(id: TrackId, speed: number, from: number, to: number,
  * Independent of the renderer's projection: the nearest road segment on the camera's side of
  * the kart, with a margin for curves and smoothing, and its banked height at the camera's offset.
  */
-function ownRoadBelow(track: Track, frame: ChaseFrame, lookingBack = false): number {
+function ownRoadBelow(track: Track, frame: Pick<ChaseFrame, 'distance' | 'camera'>, lookingBack = false): number {
   let nearest = Infinity, height = NaN;
   for (let i = 0; i < track.samples.length; i++) {
     const a = track.samples[i]!, b = track.samples[(i + 1) % track.samples.length]!;
@@ -198,6 +198,81 @@ describe('rear-view camera', () => {
     } finally {
       renderer.setRearView(false);
     }
+  });
+});
+
+describe('results camera', () => {
+  it('matches the results card layout when the viewport resizes', () => {
+    const viewport = { clientWidth: 1280, clientHeight: 720 };
+    const state = createRace(127, { trackId: 'meadow', karts: 1 });
+    const renderer = new GameRenderer(viewport as HTMLCanvasElement, state, 0, { webgl: fakeWebGL() });
+    const previous = captureRenderSnapshot(state);
+    const camera = renderer['camera'];
+    const frameResults = (width: number, height: number) => {
+      viewport.clientWidth = width;
+      viewport.clientHeight = height;
+      renderer.resize();
+      renderer.update(state, previous, 1, DT, 'results', new Set());
+    };
+    try {
+      frameResults(1280, 720);
+      expect(camera.view).toMatchObject({ enabled: true, offsetX: 1280 / 720 / 4, offsetY: 0 });
+
+      frameResults(390, 844);
+      expect(camera.view).toMatchObject({ enabled: true, offsetX: 0, offsetY: 0.22 });
+
+      frameResults(844, 390);
+      expect(camera.view?.enabled).toBe(false);
+      expect(camera.zoom).toBe(1);
+    } finally {
+      renderer.dispose();
+    }
+  });
+
+  it.each([false, true])('opens at front-right and respects reduced motion (%s)', reduced => {
+    const { renderer, state } = rig('meadow');
+    const kart = state.karts[0]!;
+    const p = sampleTrack(getTrack('meadow'), 100);
+    Object.assign(kart, { x: p.x, y: p.y, z: p.z, heading: Math.atan2(p.tx, p.tz), trackDistance: p.distance });
+    const previous = captureRenderSnapshot(state);
+    renderer.update(state, previous, 1, DT, 'race', new Set());
+    renderer['onMotionChange']({ matches: reduced });
+    try {
+      const offset = () => renderer['camera'].position.clone().sub(new THREE.Vector3(p.x, p.y, p.z));
+      renderer.update(state, previous, 1, DT, 'results', new Set());
+      const first = offset();
+      const opening = THREE.MathUtils.degToRad(32);
+      expect(first.x).toBeCloseTo(Math.sin(kart.heading + opening) * 6.2);
+      expect(first.z).toBeCloseTo(Math.cos(kart.heading + opening) * 6.2);
+      expect(first.y).toBeCloseTo(2.35);
+      expect(renderer['cameraTarget'].y).toBeCloseTo(p.y + 0.95);
+      expect(renderer['camera'].fov).toBe(48);
+      for (let i = 0; i < 60; i++) renderer.update(state, previous, 1, DT, 'results', new Set());
+      const next = offset();
+      const heading = kart.heading + opening + (reduced ? 0 : 0.32);
+      expect(next.x).toBeCloseTo(Math.sin(heading) * 6.2);
+      expect(next.z).toBeCloseTo(Math.cos(heading) * 6.2);
+      renderer.update(state, previous, 1, DT, 'results', new Set(), [], { mode: 'chase', focusKartId: kart.id });
+      expect(renderer['camera'].view?.enabled).toBe(false);
+    } finally {
+      renderer['onMotionChange']({ matches: false });
+    }
+  });
+
+  it('raises the hero shot to clear the road on a steep grade', () => {
+    const { renderer, state } = rig('spire');
+    const track = getTrack('spire');
+    const kart = state.karts[0]!;
+    const [distance] = steepest(track);
+    const p = sampleTrack(track, distance);
+    Object.assign(kart, { x: p.x, y: p.y, z: p.z, heading: Math.atan2(-p.tx, -p.tz), trackDistance: p.distance });
+    const previous = captureRenderSnapshot(state);
+    renderer.update(state, previous, 1, DT, 'race', new Set());
+    renderer.update(state, previous, 1, DT, 'results', new Set());
+    const camera = renderer['camera'].position;
+    const road = ownRoadBelow(track, { distance, camera }, true);
+    expect(camera.y - p.y).toBeGreaterThan(2.35);
+    expect(camera.y - road).toBeGreaterThanOrEqual(CHASE_ROAD_CLEARANCE - EPSILON);
   });
 });
 

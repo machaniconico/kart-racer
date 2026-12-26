@@ -17,6 +17,10 @@ export const KART_COLOR_PRESETS = [
   { name: 'バイオレット', hex: 0x8c5bff },
   { name: 'パール白', hex: 0xeef2f7 },
   { name: 'ブレイズ橙', hex: 0xff7326 },
+  { name: 'オーロラシアン', hex: 0x24e5d2 },
+  { name: 'ディープネイビー', hex: 0x1f3c88 },
+  { name: 'サンゴコーラル', hex: 0xff6b6b },
+  { name: 'オブシディアン黒', hex: 0x232933 },
 ] as const;
 
 export const KART_RIM_PRESETS = [
@@ -25,6 +29,9 @@ export const KART_RIM_PRESETS = [
   { name: 'クリムゾン', hex: 0xff4252 },
   { name: 'シアン', hex: 0x4ceeff },
   { name: 'ステルス黒', hex: 0x2a303a },
+  { name: 'エメラルド', hex: 0x34e89e },
+  { name: 'ネオンピンク', hex: 0xff5ca8 },
+  { name: 'サンバースト橙', hex: 0xff8c2b },
 ] as const;
 
 export function sanitizeKartCustom(raw: unknown): KartCustomization {
