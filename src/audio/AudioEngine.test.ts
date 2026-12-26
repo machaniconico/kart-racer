@@ -21,29 +21,42 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-function fakeContext(state = 'running') {
-  const param = () => ({ value: 0, setTargetAtTime: vi.fn(), setValueAtTime: vi.fn(),
-    linearRampToValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(), cancelScheduledValues: vi.fn() });
-  const node = () => ({
+const fakeParam = () => ({ value: 0, setTargetAtTime: vi.fn(), setValueAtTime: vi.fn(),
+  linearRampToValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(), cancelScheduledValues: vi.fn() });
+
+function fakeNode() {
+  return {
     connect: vi.fn(), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn(),
-    gain: param(),
-    frequency: param(),
+    gain: fakeParam(),
+    frequency: fakeParam(),
     Q: { value: 0 },
-  });
+    onended: null as (() => void) | null,
+  };
+}
+
+type NodeKind = 'gain' | 'tone' | 'filter' | 'noise';
+type FakeNode = ReturnType<typeof fakeNode>;
+
+function fakeContext(state = 'running', capture?: (kind: NodeKind, node: FakeNode) => void) {
+  const node = (kind: NodeKind) => {
+    const created = fakeNode();
+    capture?.(kind, created);
+    return created;
+  };
   return class {
     state = state;
     currentTime = 1;
     sampleRate = 8000;
     destination = {};
-    createGain = node;
+    createGain = () => node('gain');
     createOscillator = () => {
       oscillators++;
-      const oscillator = node();
+      const oscillator = node('tone');
       oscillator.frequency.setValueAtTime.mockImplementation((hz: number) => { notes.push(hz); });
       return oscillator;
     };
-    createBiquadFilter = node;
-    createBufferSource = () => { noiseSources++; return node(); };
+    createBiquadFilter = () => node('filter');
+    createBufferSource = () => { noiseSources++; return node('noise'); };
     createBuffer = (_channels: number, length: number) => ({ getChannelData: () => new Float32Array(length) });
     resume = async () => {};
     suspend = async () => {};
@@ -87,6 +100,119 @@ describe('AudioEngine hit branching', () => {
     (await readyEngine()).playEvents(hit());
     expect(sounds.playHitSound).toHaveBeenCalledTimes(1);
     expect(sounds.playFallSound).not.toHaveBeenCalled();
+  });
+});
+
+describe('AudioEngine layered effects', () => {
+  let engine: AudioEngine;
+  let nodes: Record<NodeKind, FakeNode[]>;
+
+  beforeEach(async () => {
+    nodes = { gain: [], tone: [], filter: [], noise: [] };
+    vi.stubGlobal('window', { AudioContext: fakeContext('running', (kind, node) => nodes[kind].push(node)) });
+    engine = await readyEngine();
+  });
+  afterEach(() => { engine.dispose(); vi.unstubAllGlobals(); });
+
+  it.each([
+    ['countdown', 2, 0],
+    ['go', 4, 1],
+    ['pickup', 4, 0],
+    ['use', 1, 1],
+    ['finish', 7, 0],
+    ['block', 3, 1],
+    ['explode', 2, 2],
+    ['storm', 1, 3],
+    ['ink', 3, 1],
+    ['aura_start', 7, 0],
+    ['auto_start', 3, 2],
+  ] as const)('%s schedules %i pitched voices and %i noise layers through master', (type, tones, noise) => {
+    const before = nodes.noise.length;
+    const kartId = type === 'countdown' || type === 'go' ? -1 : 0;
+    engine.playEvents([{ type, kartId }]);
+    expect(notes).toHaveLength(tones);
+    expect(nodes.noise.length - before).toBe(noise);
+
+    const master = nodes.gain[0]!;
+    const effectsBus = nodes.gain[1]!;
+    expect(effectsBus.connect).toHaveBeenCalledWith(master);
+    const envelopes = nodes.gain.filter(node => node.gain.linearRampToValueAtTime.mock.calls.length > 0);
+    expect(envelopes).toHaveLength(tones + noise);
+    for (const envelope of envelopes) {
+      expect(envelope.connect).toHaveBeenCalledWith(effectsBus);
+      const [peak] = envelope.gain.linearRampToValueAtTime.mock.calls[0]!;
+      expect(peak).toBeGreaterThan(0);
+      expect(peak).toBeLessThanOrEqual(0.18);
+    }
+  });
+
+  it('leaves a single countdown at full level and attenuates stacked impacts until they end', () => {
+    const bus = nodes.gain[1]!;
+    engine.playEvents([{ type: 'countdown', kartId: -1 }]);
+    expect(bus.gain.setValueAtTime).not.toHaveBeenCalled();
+    for (let i = 0; i < 6; i++) engine.playEvents([{ type: 'explode', kartId: 0 }]);
+    expect(bus.gain.setValueAtTime.mock.lastCall?.[0]).toBeLessThan(0.2);
+    const voices = [...nodes.tone.slice(2), ...nodes.noise.slice(1)];
+    for (const voice of voices) voice.onended?.();
+    expect(bus.gain.setTargetAtTime).toHaveBeenLastCalledWith(1, 1, 0.025);
+  });
+
+  it('plays the real impact and pitfall voices, including a pitfall tail under 0.55 seconds', async () => {
+    const actual = await vi.importActual<typeof sounds>('./itemSounds');
+    vi.mocked(sounds.playHitSound).mockImplementationOnce(actual.playHitSound);
+    vi.mocked(sounds.playFallSound).mockImplementationOnce(actual.playFallSound);
+    engine.playEvents([{ type: 'hit', kartId: 0 }]);
+    expect(nodes.tone.slice(2)).toHaveLength(2);
+    expect(nodes.noise.slice(1)).toHaveLength(2);
+    const beforeFall = nodes.tone.length;
+    engine.playEvents([{ type: 'hit', kartId: 0, value: 2 }]);
+    const fallTones = nodes.tone.slice(beforeFall);
+    expect(fallTones).toHaveLength(4);
+    expect(nodes.noise.slice(3)).toHaveLength(1);
+    for (const voice of [...fallTones, ...nodes.noise.slice(3)]) {
+      expect(voice.stop.mock.calls[0]![0]).toBeLessThanOrEqual(1.55);
+    }
+  });
+
+  it('opens the engine low-pass with speed and closes it again at idle', () => {
+    const filter = nodes.filter[0]!;
+    const state = createRace(1, { karts: 1 });
+    state.phase = 'racing';
+    for (const speed of [20, 65, 0]) {
+      state.karts[0]!.speed = speed;
+      engine.update(state);
+    }
+    const cutoffs = filter.frequency.setTargetAtTime.mock.calls.map(([cutoff]) => cutoff);
+    expect(cutoffs[0]).toBe(420);
+    expect(cutoffs[1]).toBeGreaterThan(420);
+    expect(cutoffs[1]).toBeLessThan(1250);
+    expect(cutoffs[2]).toBe(1250);
+    expect(cutoffs[3]).toBe(420);
+  });
+
+  it.each(['mute', 'suspend', 'dispose'] as const)('%s immediately disconnects playing and queued effects', (action) => {
+    engine.playEvents([{ type: 'go', kartId: 0 }]);
+    const voices = [...nodes.tone.slice(2), ...nodes.noise.slice(1)];
+    const envelopes = nodes.gain.filter(node => node.gain.linearRampToValueAtTime.mock.calls.length > 0);
+    expect(voices).toHaveLength(5);
+    expect(voices[3]!.start.mock.calls[0]![0]).toBeGreaterThan(1);
+    if (action === 'mute') engine.setMuted(true);
+    else engine[action]();
+    expect(nodes.gain[0]!.gain.setValueAtTime).toHaveBeenLastCalledWith(0, 1);
+    for (const voice of voices) {
+      expect(voice.stop).toHaveBeenLastCalledWith();
+      expect(voice.disconnect).toHaveBeenCalledTimes(1);
+      expect(voice.onended).toBeNull();
+    }
+    for (const envelope of envelopes) expect(envelope.disconnect).toHaveBeenCalledTimes(1);
+    expect(nodes.filter.at(-1)!.disconnect).toHaveBeenCalledTimes(1);
+
+    const afterSilence = notes.length;
+    engine.playEvents([{ type: 'pickup', kartId: 0 }]);
+    engine.playRoulette('stop');
+    expect(notes).toHaveLength(afterSilence);
+    engine.suspend();
+    for (const voice of voices) expect(voice.disconnect).toHaveBeenCalledTimes(1);
   });
 });
 
