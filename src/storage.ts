@@ -63,7 +63,7 @@ const LEGACY_TRACK_ID = 'meadow';
 const KNOWN_TRACK_IDS: ReadonlySet<string> = new Set([
   'meadow', 'canyon', 'snowpeak', 'neon', 'harbor', 'forest', 'volcano', 'skyline',
   'dunes', 'garden', 'speedway', 'bayou', 'cavern', 'temple', 'serpentine', 'lunar',
-  'summit', 'chasm', 'velodrome', 'spire', 'aqueduct', 'aurora',
+  'summit', 'chasm', 'velodrome', 'spire', 'aqueduct', 'aurora', 'foundry', 'coral',
 ]);
 
 function validTime(value: unknown): value is number {
@@ -268,7 +268,7 @@ export type TrophyRank = 1 | 2 | 3;
 export type CupTrophies = Record<string, Partial<Record<CpuLevel, TrophyRank>>>;
 
 // Mirror grandPrix CUPS; kept local so storage stays independent of sim/ and gp/.
-const KNOWN_CUP_IDS: ReadonlySet<string> = new Set(['sunrise', 'horizon', 'zenith', 'eclipse', 'extreme']);
+const KNOWN_CUP_IDS: ReadonlySet<string> = new Set(['sunrise', 'horizon', 'zenith', 'eclipse', 'extreme', 'apex']);
 
 function validTrophyRank(value: unknown): value is TrophyRank {
   return value === 1 || value === 2 || value === 3;

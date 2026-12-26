@@ -5,9 +5,9 @@ import * as bgm from './BgmSequencer';
 const { bgmPresetForTrack, midiToHz, stepNotePlan } = bgm;
 
 describe('BGM patterns', () => {
-  it('uses five 16-step patterns across all 22 courses', () => {
+  it('uses five 16-step patterns across all 24 courses', () => {
     const presets = TRACK_IDS.map(bgmPresetForTrack);
-    expect(presets).toHaveLength(22);
+    expect(presets).toHaveLength(24);
     expect(new Set(presets).size).toBe(5);
     for (const preset of presets) {
       expect(preset.bpm).toBeGreaterThanOrEqual(115);

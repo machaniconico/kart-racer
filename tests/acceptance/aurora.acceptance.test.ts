@@ -100,7 +100,7 @@ function finalRace(trackId: TrackId, order: number[] = IDS): RaceState {
 
 describe('aurora: registry', () => {
   it('appends aurora as the 22nd course without reordering the existing 21', () => {
-    expect(TRACK_IDS).toHaveLength(22);
+    expect(TRACK_IDS).toHaveLength(24);
     expect(TRACK_IDS.slice(0, 21)).toEqual(EXISTING_IDS);
     expect(TRACK_IDS[21]).toBe('aurora');
   });
@@ -515,38 +515,41 @@ describe('aurora: CPU and determinism', () => {
 });
 
 describe('aurora: grand prix', () => {
-  const EXTREME = ['summit', 'chasm', 'velodrome', 'spire', 'aqueduct', 'aurora'] as const;
+  const APEX = ['aqueduct', 'aurora', 'foundry', 'coral'] as const;
 
-  it('places aurora sixth in EXTREME CUP and leaves the other cups unchanged', () => {
+  it('places aurora second in APEX CUP after the five other cups', () => {
     expect(CUPS).toEqual([
       { id: 'sunrise', name: 'SUNRISE CUP', tracks: ['meadow', 'canyon', 'snowpeak', 'neon'] },
       { id: 'horizon', name: 'HORIZON CUP', tracks: ['harbor', 'forest', 'volcano', 'skyline'] },
       { id: 'zenith', name: 'ZENITH CUP', tracks: ['dunes', 'garden', 'speedway', 'bayou'] },
       { id: 'eclipse', name: 'ECLIPSE CUP', tracks: ['cavern', 'temple', 'serpentine', 'lunar'] },
-      { id: 'extreme', name: 'EXTREME CUP', tracks: [...EXTREME] },
+      { id: 'extreme', name: 'EXTREME CUP', tracks: ['summit', 'chasm', 'velodrome', 'spire'] },
+      { id: 'apex', name: 'APEX CUP', tracks: [...APEX] },
     ]);
     expect(CUPS.flatMap(cup => cup.tracks)).toEqual(TRACK_IDS);
   });
 
-  it('runs six races and completes only after aurora', () => {
-    let gp = createGrandPrix('extreme', 1, 'normal');
-    for (const trackId of EXTREME.slice(0, 5)) gp = recordRace(gp, finalRace(trackId));
+  it('runs aurora as the second of four races', () => {
+    let gp = createGrandPrix('apex', 1, 'normal');
+    gp = recordRace(gp, finalRace('aqueduct'));
     expect(isComplete(gp)).toBe(false);
     expect(nextTrack(gp)).toBe('aurora');
     gp = recordRace(gp, finalRace('aurora'));
+    expect(isComplete(gp)).toBe(false);
+    for (const trackId of APEX.slice(2)) gp = recordRace(gp, finalRace(trackId));
     expect(isComplete(gp)).toBe(true);
-    expect(gp.raceIndex).toBe(6);
-    expect(gp.results[5]!.trackId).toBe('aurora');
-    expect(standings(gp).reduce((sum, row) => sum + row.points, 0)).toBe(234);
+    expect(gp.raceIndex).toBe(4);
+    expect(gp.results[1]!.trackId).toBe('aurora');
+    expect(standings(gp).reduce((sum, row) => sum + row.points, 0)).toBe(156);
   });
 
-  it('rejects a wrong course and a seventh result', () => {
-    let gp = createGrandPrix('extreme', 1, 'normal');
-    for (const trackId of EXTREME.slice(0, 5)) gp = recordRace(gp, finalRace(trackId));
+  it('rejects a wrong course and a fifth result', () => {
+    let gp = createGrandPrix('apex', 1, 'normal');
+    gp = recordRace(gp, finalRace('aqueduct'));
     const summit = finalRace('summit');
     expect(() => recordRace(gp, summit)).toThrow();
-    const last = finalRace('aurora');
-    gp = recordRace(gp, last);
+    for (const trackId of APEX.slice(1)) gp = recordRace(gp, finalRace(trackId));
+    const last = finalRace('coral');
     expect(() => recordRace(gp, last)).toThrow();
   });
 });
@@ -557,14 +560,14 @@ describe('aurora: net protocol', () => {
     kind: slot === 0 ? 'host' : slot === 1 ? 'guest' : 'cpu', connected: slot < 2,
   }));
 
-  it('bumps the protocol to 22 and renames rooms', () => {
-    expect(PROTOCOL_VERSION).toBe(22);
-    expect(ROOM_PREFIX).toBe('pcircuit-v22-');
+  it('bumps the protocol to 23 and renames rooms', () => {
+    expect(PROTOCOL_VERSION).toBe(23);
+    expect(ROOM_PREFIX).toBe('pcircuit-v23-');
   });
 
-  it('mirrors the sim course list with aurora last', () => {
+  it('mirrors the sim course list with aurora 22nd', () => {
     expect(PROTOCOL_TRACK_IDS).toEqual(TRACK_IDS);
-    expect(PROTOCOL_TRACK_IDS).toHaveLength(22);
+    expect(PROTOCOL_TRACK_IDS).toHaveLength(24);
     expect(PROTOCOL_TRACK_IDS[21]).toBe('aurora');
   });
 
@@ -572,9 +575,9 @@ describe('aurora: net protocol', () => {
     expect(LAYOUT_FINGERPRINT).toBe('7e324022');
   });
 
-  it('re-fingerprints the registry for 22 courses', () => {
+  it('re-fingerprints the registry for 24 courses', () => {
     const definitions = TRACK_IDS.map(id => TRACKS[id]);
-    expect(definitions).toHaveLength(22);
+    expect(definitions).toHaveLength(24);
     expect(COURSE_FINGERPRINT).toBe(fingerprint(definitions));
     expect(COURSE_FINGERPRINT).not.toBe(3518264304);
   });
@@ -626,7 +629,7 @@ describe('aurora: storage', () => {
   it('keeps every existing course record when aurora is added', () => {
     saveExistingThenAurora();
     EXISTING_IDS.forEach((id, index) => expect(loadBest(id), id).toBe(40 + index));
-    expect(Object.keys(JSON.parse(store.get(V4)!))).toEqual(TRACK_IDS);
+    expect(Object.keys(JSON.parse(store.get(V4)!))).toEqual(TRACK_IDS.slice(0, 22));
   });
 
   it('adds no new storage key', () => {
@@ -839,7 +842,7 @@ describe('aurora: audio and UI', () => {
   });
 
   it('covers exactly the registered courses', () => {
-    expect(TRACK_IDS).toHaveLength(22);
+    expect(TRACK_IDS).toHaveLength(24);
     expect(Object.keys(COURSE_META).sort()).toEqual([...TRACK_IDS].sort());
   });
 });

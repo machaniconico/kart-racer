@@ -27,7 +27,7 @@ test('M12-34: AQUEDUCT completes three laps through lower, upper, crossing and l
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('./');
   await page.waitForFunction(() => !!window.__kartDebug);
-  await expect(page.locator('#course-select input')).toHaveCount(22);
+  await expect(page.locator('#course-select input')).toHaveCount(24);
   await page.locator('#course-select input[value="aqueduct"]').check();
   await expect(page.locator('#course-name')).toHaveText('AQUEDUCT');
   await page.locator('#start-race').click();
@@ -151,7 +151,7 @@ test('M12-34: AQUEDUCT upper-edge falls respawn before the jump and restore driv
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('./');
   await page.waitForFunction(() => !!window.__kartDebug);
-  await expect(page.locator('#course-select input')).toHaveCount(22);
+  await expect(page.locator('#course-select input')).toHaveCount(24);
   await page.locator('#course-select input[value="aqueduct"]').check();
   await page.locator('#start-race').click();
   await page.locator('#pause-race').click();

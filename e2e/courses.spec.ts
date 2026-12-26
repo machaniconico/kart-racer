@@ -221,18 +221,20 @@ for (const { id, name, drawCalls: baselineDrawCalls, triangles: baselineTriangle
   });
 }
 
-test('C-010: title shows the twenty-two-course picker', async ({ page }, testInfo) => {
+test('C-010: title shows the twenty-four-course picker', async ({ page }, testInfo) => {
   await page.goto('./');
   await expect(page.locator('#title-screen')).toBeVisible();
-  await expect(page.locator('#course-select input')).toHaveCount(22);
+  await expect(page.locator('#course-select input')).toHaveCount(24);
+  const tops = await page.locator('.course-option').evaluateAll(options => options.map(el => el.getBoundingClientRect().top));
+  expect([...new Set(tops)].map(top => tops.filter(y => y === top).length)).toEqual([8, 8, 8]);
   const layout = await page.evaluate(() => ({
     contentBottom: document.querySelector('.title-content')!.getBoundingClientRect().bottom,
     stripTop: document.querySelector('.course-strip')!.getBoundingClientRect().top,
   }));
   expect(layout.stripTop).toBeGreaterThanOrEqual(layout.contentBottom);
-  if (goldenPresent(testInfo, 'title-twenty-two-courses.png')) {
+  if (goldenPresent(testInfo, 'title-twenty-four-courses.png')) {
     await page.addStyleTag({ content: 'canvas { visibility: hidden !important; }' });
-    await expect(page.locator('#title-screen')).toHaveScreenshot('title-twenty-two-courses.png', {
+    await expect(page.locator('#title-screen')).toHaveScreenshot('title-twenty-four-courses.png', {
       animations: 'disabled',
       ...GOLDEN_THRESHOLD,
     });
@@ -260,7 +262,7 @@ test.describe('C-011 solo touch selection', () => {
       expect(bounds.titleBottom).toBeLessThanOrEqual(viewport.width < viewport.height ? bounds.onlineTop : bounds.courseTop);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       const options = await page.locator('.course-option').all();
-      expect(options).toHaveLength(22);
+      expect(options).toHaveLength(24);
       for (const option of options) {
         const box = await option.boundingBox();
         expect(box!.width).toBeGreaterThanOrEqual(44);
@@ -603,14 +605,14 @@ for (const missedBoost of [false, true]) {
   });
 }
 
-test('C-010: twenty-two-course 44 switches keep renderer geometry memory bounded', async ({ page }, testInfo) => {
+test('C-010: twenty-four-course 48 switches keep renderer geometry memory bounded', async ({ page }, testInfo) => {
   await page.goto('./');
   await page.waitForFunction(() => !!window.__kartDebug?.rendererInfo);
-  // Visit all twenty-two courses twice (44 switches).
-  // Meadow is initially selected, so rotate it to the end: all 44 selections are real switches.
+  // Visit all twenty-four courses twice (48 switches).
+  // Meadow is initially selected, so rotate it to the end: all 48 selections are real switches.
   const lap = [...TRACK_IDS.slice(1), TRACK_IDS[0]];
   const sequence = [...lap, ...lap];
-  expect(sequence).toHaveLength(44);
+  expect(sequence).toHaveLength(48);
   const samples = [];
   let switches = 0;
   let current = await page.evaluate(() => window.__kartDebug.render.trackId);
@@ -647,7 +649,7 @@ test('C-010: twenty-two-course 44 switches keep renderer geometry memory bounded
   console.info('M6-05 geometry memory', JSON.stringify(samples));
   // M8-01: rebuilds reuse one WebGLRenderer (shared info), so a leak shows up as growth here, not as a
   // non-empty old renderer. Lap 2 must match lap 1 exactly: geometry, texture and program counts.
-  expect(switches).toBe(44);
+  expect(switches).toBe(48);
   const maxGeometries = Math.max(...samples.slice(0, lap.length).map(sample => sample.geometries));
   const maxTextures = Math.max(...samples.slice(0, lap.length).map(sample => sample.textures));
   const maxPrograms = Math.max(...samples.slice(0, lap.length).map(sample => sample.programs));

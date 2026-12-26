@@ -82,18 +82,21 @@ function grandPrix(races = 2, cupId: CupId = 'sunrise'): GrandPrix {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('GrandPrixUI', () => {
-  it('keeps EXTREME CUP open after race four and finishes after aurora', () => {
+  it.each([
+    ['extreme', 'WALL BOWL', 'SKY SPIRE'],
+    ['apex', 'IRON FOUNDRY', 'CORAL REEF'],
+  ] as const)('finishes %s after its fourth race', (cup, third, last) => {
     const { root, ui } = harness();
-    ui.render(grandPrix(4, 'extreme'), 0);
-    expect(root.querySelector('#gp-progress').textContent).toBe('RACE 4 / 6');
-    expect(root.querySelector('#gp-next-course').textContent).toBe('NEXT · AQUEDUCT');
+    ui.render(grandPrix(2, cup), 0);
+    expect(root.querySelector('#gp-progress').textContent).toBe('RACE 2 / 4');
+    expect(root.querySelector('#gp-next-course').textContent).toBe(`NEXT · ${third}`);
     expect(root.querySelector('#gp-next').textContent).toBe('次のレースへ');
     expect(root.querySelectorAll('.podium')).toHaveLength(0);
-    ui.render(grandPrix(5, 'extreme'), 0);
-    expect(root.querySelector('#gp-progress').textContent).toBe('RACE 5 / 6');
-    expect(root.querySelector('#gp-next-course').textContent).toBe('NEXT · AURORA BRIDGE');
+    ui.render(grandPrix(3, cup), 0);
+    expect(root.querySelector('#gp-progress').textContent).toBe('RACE 3 / 4');
+    expect(root.querySelector('#gp-next-course').textContent).toBe(`NEXT · ${last}`);
     expect(root.querySelectorAll('.podium')).toHaveLength(0);
-    ui.render(grandPrix(6, 'extreme'), 0);
+    ui.render(grandPrix(4, cup), 0);
     expect(root.querySelector('#gp-progress').textContent).toBe('FINAL RESULT');
     expect(root.querySelector('#gp-next').textContent).toBe('タイトルへ');
     expect(root.querySelectorAll('.podium')).toHaveLength(1);

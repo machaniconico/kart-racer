@@ -3,7 +3,7 @@ import type { Track } from '../sim/types';
 
 const tracks = vi.hoisted(() => ({
   current: { def: { name: 'Init' } } as unknown,
-  // While GameUI is imported, getTrack answers per course so the title's course options see 22 distinct names.
+  // While GameUI is imported, getTrack answers per course so the title's course options see 24 distinct names.
   names: null as Record<string, string> | null,
 }));
 vi.mock('../sim/tracks', async importOriginal => {
@@ -95,9 +95,9 @@ function upperPaths(decks: Track['def']['decks']): string[] {
 }
 
 describe('GameUI title course options', () => {
-  it('renders all 22 courses labelled 01 to 22 with their definition names', () => {
+  it('renders all 24 courses labelled 01 to 24 with their definition names', () => {
     const ids = Object.keys(courseNames);
-    expect(ids).toHaveLength(22);
+    expect(ids).toHaveLength(24);
     const labels = [...courseOptions.matchAll(/aria-label="([^"]*)"/g)].map(match => match[1]);
     expect(labels).toEqual(ids.map((id, index) => `${String(index + 1).padStart(2, '0')} ${courseNames[id]}`));
     expect(labels[7]).toBe('08 STRATOS CITY');
@@ -105,9 +105,11 @@ describe('GameUI title course options', () => {
     expect(labels[19]).toBe('20 SKY SPIRE');
     expect(labels[20]).toBe('21 AQUEDUCT');
     expect(labels[21]).toBe('22 AURORA BRIDGE');
+    expect(labels[22]).toBe('23 IRON FOUNDRY');
+    expect(labels[23]).toBe('24 CORAL REEF');
     expect(ids.map(courseNumber)).toEqual([
       '01', '02', '03', '04', '05', '06', '07', '08',
-      '09', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22',
+      '09', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24',
     ]);
   });
 });
@@ -257,12 +259,12 @@ const labelsOf = (html: string): string[] => [...html.matchAll(/aria-label="([^"
 const valuesOf = (html: string): string[] => [...html.matchAll(/value="([^"]*)"/g)].map(match => match[1]);
 
 describe('GameUI title mode / cup / cpu options', () => {
-  it('renders 3 modes, 5 cups and 3 cpu levels with labels and defaults', () => {
+  it('renders 3 modes, 6 cups and 3 cpu levels with labels and defaults', () => {
     expect(valuesOf(modeOptions)).toEqual(['race', 'gp', 'timeattack']);
     expect(labelsOf(modeOptions)).toEqual(['レース', 'グランプリ', 'タイムアタック']);
     expect(valuesOf(cupOptions)).toEqual(CUPS.map(cup => cup.id));
     expect(labelsOf(cupOptions)).toEqual([
-      'SUNRISE CUP 01–04', 'HORIZON CUP 05–08', 'ZENITH CUP 09–12', 'ECLIPSE CUP 13–16', 'EXTREME CUP 17–22',
+      'SUNRISE CUP 01–04', 'HORIZON CUP 05–08', 'ZENITH CUP 09–12', 'ECLIPSE CUP 13–16', 'EXTREME CUP 17–20', 'APEX CUP 21–24',
     ]);
     expect(valuesOf(cpuOptions)).toEqual(['easy', 'normal', 'hard']);
     expect(labelsOf(cpuOptions)).toEqual(['やさしい', 'ふつう', 'つよい']);
@@ -357,17 +359,20 @@ describe('GameUI play modes', () => {
     expect(refs['retry-label'].textContent).toBe('順位表へ');
     expect(refs['course-name'].textContent).toBe('SUNRISE CUP · 4 RACES');
     ui.setCup('horizon');
-    expect(refs['cup-select'].inputs.map(input => input.checked)).toEqual([false, true, false, false, false]);
+    expect(refs['cup-select'].inputs.map(input => input.checked)).toEqual([false, true, false, false, false, false]);
     expect(refs['course-name'].textContent).toBe('HORIZON CUP · 4 RACES');
     ui.setCup('zenith');
-    expect(refs['cup-select'].inputs.map(input => input.checked)).toEqual([false, false, true, false, false]);
+    expect(refs['cup-select'].inputs.map(input => input.checked)).toEqual([false, false, true, false, false, false]);
     expect(refs['course-name'].textContent).toBe('ZENITH CUP · 4 RACES');
     ui.setCup('eclipse');
-    expect(refs['cup-select'].inputs.map(input => input.checked)).toEqual([false, false, false, true, false]);
+    expect(refs['cup-select'].inputs.map(input => input.checked)).toEqual([false, false, false, true, false, false]);
     expect(refs['course-name'].textContent).toBe('ECLIPSE CUP · 4 RACES');
     ui.setCup('extreme');
-    expect(refs['cup-select'].inputs.map(input => input.checked)).toEqual([false, false, false, false, true]);
-    expect(refs['course-name'].textContent).toBe('EXTREME CUP · 6 RACES');
+    expect(refs['cup-select'].inputs.map(input => input.checked)).toEqual([false, false, false, false, true, false]);
+    expect(refs['course-name'].textContent).toBe('EXTREME CUP · 4 RACES');
+    ui.setCup('apex');
+    expect(refs['cup-select'].inputs.map(input => input.checked)).toEqual([false, false, false, false, false, true]);
+    expect(refs['course-name'].textContent).toBe('APEX CUP · 4 RACES');
     ui.setPlayMode('timeattack');
     expect([refs['cup-select'].hidden, refs['course-select'].hidden, refs['cpu-select'].hidden, refs['position-group'].hidden])
       .toEqual([true, false, true, true]);
@@ -767,14 +772,14 @@ describe('GameUI GP cup trophy badges', () => {
   it('shows the trophy earned at the current cpu level only', () => {
     const { ui, badges } = setup();
     ui.setCupTrophies({ sunrise: { normal: 1, hard: 3 }, horizon: { normal: 2 }, zenith: { easy: 1 } }, 'normal');
-    expect(badges.map(badge => badge.hidden)).toEqual([false, false, true, true, true]);
-    expect(badges.map(badge => badge.dataset.rank ?? '')).toEqual(['1', '2', '', '', '']);
+    expect(badges.map(badge => badge.hidden)).toEqual([false, false, true, true, true, true]);
+    expect(badges.map(badge => badge.dataset.rank ?? '')).toEqual(['1', '2', '', '', '', '']);
     expect(badges[0]!.innerHTML).toContain('<svg');
     expect(badges[2]!.innerHTML).toBe('');
     const sunrise = badges[0] as unknown as { parentElement: { querySelector(): { attrs: Record<string, string> } } };
     expect(sunrise.parentElement.querySelector().attrs['aria-label']).toBe(`${cupLabel(CUPS[0]!)} 金トロフィー`);
     ui.setCupTrophies({ sunrise: { normal: 1, hard: 3 } }, 'hard');
-    expect(badges.map(badge => badge.dataset.rank ?? '')).toEqual(['3', '', '', '', '']);
+    expect(badges.map(badge => badge.dataset.rank ?? '')).toEqual(['3', '', '', '', '', '']);
     expect(sunrise.parentElement.querySelector().attrs['aria-label']).toBe(`${cupLabel(CUPS[0]!)} 銅トロフィー`);
   });
 

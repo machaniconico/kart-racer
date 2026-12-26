@@ -1112,3 +1112,46 @@ export function auroraCurtain() {
   ribbon.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
   return ribbon;
 }
+
+export function gear() {
+  const steel = 0x94a4b5;
+  const parts = [
+    tint(new THREE.TorusGeometry(3.5, 0.65, 6, 12), steel),
+    rod([0, 0, -1], [0, 0, 1], 1.3, 1.3, 0xff992e, 12),
+  ];
+  for (let i = 0; i < 12; i++) {
+    const angle = tau * i / 12;
+    parts.push(box(1, 1.4, 1, 0, 4.3, 0, steel).rotateZ(angle));
+    if (i % 2 === 0) parts.push(box(0.65, 3, 0.7, 0, 2, 0, 0x505d70).rotateZ(angle));
+  }
+  return bakeGeometry(parts).translate(0, 4.6, 0);
+}
+
+export function furnace() {
+  return bakeGeometry([
+    drum(7, 6, -2, 7, 0x443b48), drum(6, 6, 7, 9, 0xff7024),
+    drum(6.4, 4, 9, 15, 0x845447), drum(4, 4, 15, 16, 0xffbd42),
+    drum(4, 2, 16, 21, 0x534758), drum(2, 2, 21, 30, 0x37354a),
+    drum(2.4, 2.4, 29, 30, 0xff7733),
+    ...[-1, 1].map(side => drum(1, 1, -1, 17, 0xad8172).translate(side * 6, 0, 0)),
+  ]);
+}
+
+export function reef() {
+  const parts = [drum(3.6, 2.4, -1, 1.3, 0x438d92)];
+  for (let i = -1; i <= 1; i++) {
+    const color = i === 0 ? 0xff586c : 0xff954f;
+    const fork: Point = [2 * i, 4 - Math.abs(i), i];
+    parts.push(rod([i, 1, 0], fork, 0.68, 0.45, color));
+    for (const side of [-1, 1]) {
+      const tip: Point = [fork[0] + side, fork[1] + 1.5, i + side * 0.45];
+      parts.push(rod(fork, tip, 0.46, 0.3, color),
+        rod(tip, [tip[0], tip[1] + 1, tip[2]], 0.31, 0.18, 0xffcd94));
+    }
+  }
+  return bakeGeometry(parts);
+}
+
+export function reefArch() {
+  return bakeGeometry([arch(true), reef().scale(0.65, 0.65, 0.65).translate(0, 7.5, 0)]);
+}

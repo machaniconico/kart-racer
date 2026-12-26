@@ -7,7 +7,7 @@ import { findHairpins } from '../src/sim/tracks/shapeMetrics';
 
 declare const window: Window & { __kartDebug: KartDebug };
 
-// M11-10: the M11 extreme courses and AURORA BRIDGE, same C-010 flow as e2e/courses.spec.ts (kept in a separate file
+// M11-10: the M11 extreme courses and the last three APEX races, same C-010 flow as e2e/courses.spec.ts (kept in a separate file
 // so the two specs never contend for one file lock). Golden gate and thresholds match courses.spec:
 // compared when this platform has the golden (or KART_GOLDENS=write), otherwise annotated and skipped.
 // Goldens are only <id>-start-grid and <id>-minimap; feature views stay attachments.
@@ -23,7 +23,7 @@ function goldenPresent(testInfo: TestInfo, name: string): boolean {
   return false;
 }
 
-// Start grid, seed 127, 1280x720. Playwright Firefox with stub GL advertising EXT_color_buffer_float.
+// Start grid, seed 127, 1280x720. M14 measured in Chromium. Earlier rows use Firefox with stub GL advertising EXT_color_buffer_float.
 // Full includes shadows and HDR post-processing. Main uses the scene pass counters.
 const courses = [
   { id: 'summit', name: 'SUMMIT DROP', drawCalls: 163, triangles: 112_394, main: { drawCalls: 139, triangles: 98_668 } },
@@ -31,6 +31,8 @@ const courses = [
   { id: 'velodrome', name: 'WALL BOWL', drawCalls: 162, triangles: 128_430, main: { drawCalls: 137, triangles: 114_604 } },
   { id: 'spire', name: 'SKY SPIRE', drawCalls: 169, triangles: 90_474, main: { drawCalls: 143, triangles: 74_360 } },
   { id: 'aurora', name: 'AURORA BRIDGE', drawCalls: 165, triangles: 110_088, main: { drawCalls: 141, triangles: 96_362 } },
+  { id: 'foundry', name: 'IRON FOUNDRY', drawCalls: 161, triangles: 97_470, main: { drawCalls: 137, triangles: 83_744 } },
+  { id: 'coral', name: 'CORAL REEF', drawCalls: 163, triangles: 106_638, main: { drawCalls: 139, triangles: 92_912 } },
 ] as const satisfies readonly {
   id: string; name: string; drawCalls: number; triangles: number; main: { drawCalls: number; triangles: number };
 }[];
@@ -68,6 +70,7 @@ for (const { id, name, drawCalls: baselineDrawCalls, triangles: baselineTriangle
       best === null || key.roadHalfWidth < best.roadHalfWidth ? key : best, null);
     const hairpin = findHairpins(track)[0];
     const features = [
+      ...(track.def.barriers ?? []).filter(b => b.motion?.kind === 'gate').map(b => ({ name: 'press', distance: b.from - 30 })),
       ...(track.def.decks ?? []).slice(0, 1).map(deck => ({ name: id === 'aurora' ? 'open-bridge' : 'crossing', distance: deck.from - 30 })),
       ...(track.def.decks ?? []).slice(0, 1).map(deck => {
         if (id === 'aurora') return { name: 'banked-s', distance: track.def.bankKeys![1]!.distance };
@@ -273,18 +276,20 @@ test('M11-10: CHASM LEAP fall respawns near respawnAt, renders, and returns cont
   expect(errors).toEqual([]);
 });
 
-test('M11-10: EXTREME CUP is the fifth cup and runs its six courses', async ({ page }) => {
+for (const [cup, tracks] of [
+  ['EXTREME CUP', ['summit', 'chasm', 'velodrome', 'spire']],
+  ['APEX CUP', ['aqueduct', 'aurora', 'foundry', 'coral']],
+] as const) test(`M14: ${cup} runs its four courses`, async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('./');
   await expect(page.locator('#title-screen')).toBeVisible();
   await page.waitForFunction(() => !!window.__kartDebug);
   await page.locator('#mode-select input[value="gp"]').check();
-  await expect(page.locator('.cup-option')).toHaveCount(5);
-  await page.getByRole('radio', { name: /EXTREME CUP/ }).check();
+  await expect(page.locator('.cup-option')).toHaveCount(6);
+  await page.getByRole('radio', { name: new RegExp(cup) }).check();
   await page.locator('#laps-select input[value="1"]').check();
   await page.locator('#start-race').click();
-  const tracks = ['summit', 'chasm', 'velodrome', 'spire', 'aqueduct', 'aurora'];
   for (const [index, trackId] of tracks.entries()) {
     await test.step(`Race ${index + 1}: ${trackId}`, async () => {
       await page.waitForFunction(() => window.__kartDebug.state.phase === 'racing');
@@ -299,7 +304,7 @@ test('M11-10: EXTREME CUP is the fifth cup and runs its six courses', async ({ p
       await expect(page.locator('#retry-race')).toHaveText('順位表へ');
       await page.locator('#retry-race').click();
       await expect(page.locator('#standings-screen')).toBeVisible();
-      await expect(page.locator('#gp-cup')).toHaveText('EXTREME CUP');
+      await expect(page.locator('#gp-cup')).toHaveText(cup);
       await expect(page.locator('.standings-row')).toHaveCount(8);
       if (index < tracks.length - 1) {
         await expect(page.locator('.podium > .podium-place')).toHaveCount(0);

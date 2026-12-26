@@ -353,11 +353,12 @@ describe('LobbyUI course view model', () => {
     expect(courseView(courses, id, 'guest')).toMatchObject({ index, label: `${String(index + 1).padStart(2, '0')} ${getTrack(id).def.name}` });
   });
 
-  it('lists all 22 courses for the host select and shows the 22nd by number and name to the guest', () => {
-    expect(courses).toHaveLength(22);
-    const last = courses[21];
-    expect(courseView(courses, last.id, 'guest')).toEqual({ editable: false, index: 21, label: `22 ${last.name}` });
-    expect(courseView(courses, last.id, 'host').label).toBe('22 AURORA BRIDGE');
+  it('lists all 24 courses for the host select and shows the 24th by number and name to the guest', () => {
+    expect(courses).toHaveLength(24);
+    expect(courseView(courses, courses[21].id, 'host').label).toBe('22 AURORA BRIDGE');
+    const last = courses[23];
+    expect(courseView(courses, last.id, 'guest')).toEqual({ editable: false, index: 23, label: `24 ${last.name}` });
+    expect(courseView(courses, last.id, 'host').label).toBe('24 CORAL REEF');
   });
 
   it.each(['', 'unknown', 'MEADOW', '__proto__'])('marks an unknown course %j without guessing one', id => {

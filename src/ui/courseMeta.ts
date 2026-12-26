@@ -29,4 +29,6 @@ export const COURSE_META: Readonly<Record<TrackId, CourseMeta>> = {
   spire:      { tags: ['雲上の強横風', '天空ジャンプ'], summary: '雲を突き抜ける天空の尖塔。強風を読み切って飛び続けろ。' },
   aqueduct:   { tags: ['水しぶき', '高速水道橋'], summary: '霧と水しぶきを浴びて駆け抜ける高速空中水道橋。' },
   aurora:     { tags: ['オーロラ', '氷の天空橋'], summary: 'オーロラの下、氷と光の天空回廊を急バンクで駆ける極夜の橋。' },
+  foundry:    { tags: ['プレスゲート', 'ターンテーブル'], summary: '連続ブーストで急坂を上り、開閉するプレスと回転床を抜ける。' },
+  coral:      { tags: ['ウェーブ', 'サンゴ分岐'], summary: 'サンゴ礁の分岐で進路を選び、三つの波を乗り越える。' },
 };

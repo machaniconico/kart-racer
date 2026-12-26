@@ -1088,8 +1088,8 @@ describe('sim fingerprint', () => {
     expect([...LEGACY_TRACK_IDS]).toEqual(TRACK_IDS.slice(0, 16));
   });
   // Extend the roster without replacing any historical digests.
-  const PINNED_TRACK_IDS = [...LEGACY_TRACK_IDS, 'summit', 'chasm', 'velodrome', 'spire', 'aqueduct', 'aurora'] as const;
-  it('pins all twenty-two registered courses', () => {
+  const PINNED_TRACK_IDS = [...LEGACY_TRACK_IDS, 'summit', 'chasm', 'velodrome', 'spire', 'aqueduct', 'aurora', 'foundry', 'coral'] as const;
+  it('pins all twenty-four registered courses', () => {
     expect([...PINNED_TRACK_IDS]).toEqual(TRACK_IDS);
   });
   type LegacyTrackId = (typeof PINNED_TRACK_IDS)[number];
@@ -1119,11 +1119,13 @@ describe('sim fingerprint', () => {
       summit: 3381224184, chasm: 1085675791, velodrome: 2298919371, spire: 888139673,
       aqueduct: 900873585,
       aurora: 2524266968,
+      foundry: 3072374300,
+      coral: 700354555,
     },
   };
   const platform = `${process.platform}-${process.arch}`;
 
-  it('pins all 22 courses on linux-x64 and the first 21 on darwin-arm64', () => {
+  it('pins all 24 courses on linux-x64 and the first 21 on darwin-arm64', () => {
     for (const trackId of PINNED_TRACK_IDS) {
       expect(Number.isInteger(FINGERPRINTS['linux-x64'][trackId])).toBe(true);
     }

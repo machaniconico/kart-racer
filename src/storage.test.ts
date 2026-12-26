@@ -240,8 +240,8 @@ describe('storage best times', () => {
     expect(JSON.parse(store.get(V4)!)).toEqual({ meadow: { '3': { time: 9, layout: 1 } }, neon: { '1': { time: 33, layout: 1 } } });
   });
 
-  it('saves and loads all twenty-two registered courses without dropping any IDs', () => {
-    expect(TRACK_IDS).toHaveLength(22);
+  it('saves and loads all twenty-four registered courses without dropping any IDs', () => {
+    expect(TRACK_IDS).toHaveLength(24);
     TRACK_IDS.forEach((id, index) => saveBest(id, 40 + index));
     TRACK_IDS.forEach((id, index) => expect(loadBest(id)).toBe(40 + index));
     expect(Object.keys(JSON.parse(store.get(V4)!))).toEqual(TRACK_IDS);
@@ -334,7 +334,8 @@ describe('storage GP cup trophies', () => {
     saveCupTrophy('sunrise', 'easy', 3);
     saveCupTrophy('sunrise', 'hard', 1);
     saveCupTrophy('extreme', 'normal', 2);
-    expect(loadCupTrophies()).toEqual({ sunrise: { easy: 3, hard: 1 }, extreme: { normal: 2 } });
+    saveCupTrophy('apex', 'hard', 1);
+    expect(loadCupTrophies()).toEqual({ sunrise: { easy: 3, hard: 1 }, extreme: { normal: 2 }, apex: { hard: 1 } });
   });
 
   it('rejects ranks other than 1, 2 and 3', () => {

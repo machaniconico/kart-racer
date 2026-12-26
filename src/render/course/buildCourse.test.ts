@@ -40,9 +40,12 @@ import { velodrome } from './themes/velodrome';
 import { spire } from './themes/spire';
 import { aqueduct } from './themes/aqueduct';
 import { aurora } from './themes/aurora';
+import { foundry } from './themes/foundry';
+import { coral } from './themes/coral';
 
 // Full-grid CPU submission counts from Three with a stub GL context
 // (640x360, seed 127, shadows and HDR passes included). Meshes count buildCourse only.
+// M14 uses Chromium WebGL at 1280x720 with the same seed and full-frame counters.
 type RenderBaseline = { drawCalls: number; triangles: number; meshes: number };
 const RENDER_BASELINE: Record<TrackId, RenderBaseline | null> = {
   meadow: { drawCalls: 166, triangles: 129_242, meshes: 35 },
@@ -67,6 +70,8 @@ const RENDER_BASELINE: Record<TrackId, RenderBaseline | null> = {
   spire: { drawCalls: 169, triangles: 93_426, meshes: 45 },
   aqueduct: { drawCalls: 166, triangles: 132_642, meshes: 34 },
   aurora: { drawCalls: 165, triangles: 110_088, meshes: 35 },
+  foundry: { drawCalls: 161, triangles: 97_470, meshes: 31 },
+  coral: { drawCalls: 163, triangles: 106_638, meshes: 34 },
 };
 
 // Only the browser's text drawing context is supplied. All three objects and
@@ -1167,7 +1172,7 @@ describe('variable widths and batched barriers', () => {
     ['dunes', dunes], ['garden', garden], ['speedway', speedway], ['bayou', bayou],
     ['cavern', cavern], ['temple', temple], ['serpentine', serpentine], ['lunar', lunar],
     ['summit', summit], ['chasm', chasm], ['velodrome', velodrome], ['spire', spire],
-    ['aqueduct', aqueduct], ['aurora', aurora],
+    ['aqueduct', aqueduct], ['aurora', aurora], ['foundry', foundry], ['coral', coral],
   ] as const)('%s stays within its measured mesh budget', (id, theme) => {
     const track = getTrack(id);
     const motionMeshes = (track.def.barriers ?? []).filter(barrier => barrier.motion).length
@@ -1662,7 +1667,7 @@ describe('minimap lane drawing', () => {
 describe('course resource ownership', () => {
   it.each([
     ['meadow', meadow], ['canyon', canyon], ['snowpeak', snowpeak], ['neon', neon],
-    ['aqueduct', aqueduct], ['aurora', aurora],
+    ['aqueduct', aqueduct], ['aurora', aurora], ['foundry', foundry], ['coral', coral],
   ] as const)('%s releases every geometry, material, label texture and instance buffer on repeated disposal', (id, theme) => {
     const scene = new THREE.Scene();
     for (let iteration = 0; iteration < 2; iteration++) {
@@ -1692,7 +1697,7 @@ describe('course resource ownership', () => {
       });
       expect(geometries.size).toBeGreaterThan(20);
       // Meadow adds mountain rock, and Snowpeak adds both mountain rock and summit ice.
-      const sets = { meadow: 9, canyon: 8, snowpeak: 10, neon: 9, aqueduct: 9, aurora: 9 }[id];
+      const sets = { meadow: 9, canyon: 8, snowpeak: 10, neon: 9, aqueduct: 9, aurora: 9, foundry: 8, coral: 9 }[id];
       expect(textures.size).toBe(sets * 3 + 2); // One shared atlas and one morph texture.
       expect([...textures].filter(t => t instanceof THREE.CanvasTexture)).toHaveLength(1);
       for (const name of ['islands', `island-scenery:${iteration === 0 ? 'rock' : 'building'}`,

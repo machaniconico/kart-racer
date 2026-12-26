@@ -121,7 +121,7 @@ export interface TrackProjection {
 
 export type TrackId = 'meadow' | 'canyon' | 'snowpeak' | 'neon' | 'harbor' | 'forest' | 'volcano' | 'skyline'
   | 'dunes' | 'garden' | 'speedway' | 'bayou' | 'cavern' | 'temple' | 'serpentine' | 'lunar'
-  | 'summit' | 'chasm' | 'velodrome' | 'spire' | 'aqueduct' | 'aurora';
+  | 'summit' | 'chasm' | 'velodrome' | 'spire' | 'aqueduct' | 'aurora' | 'foundry' | 'coral';
 
 export interface WidthKey {
   readonly distance: number;

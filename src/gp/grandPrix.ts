@@ -2,7 +2,7 @@ import { getRank } from '../sim/laps';
 import { createRace } from '../sim/race';
 import type { CpuLevel, KartState, RaceState, TrackId } from '../sim/types';
 
-export type CupId = 'sunrise' | 'horizon' | 'zenith' | 'eclipse' | 'extreme';
+export type CupId = 'sunrise' | 'horizon' | 'zenith' | 'eclipse' | 'extreme' | 'apex';
 
 export interface Cup {
   readonly id: CupId;
@@ -15,7 +15,8 @@ export const CUPS: readonly Cup[] = [
   { id: 'horizon', name: 'HORIZON CUP', tracks: ['harbor', 'forest', 'volcano', 'skyline'] },
   { id: 'zenith', name: 'ZENITH CUP', tracks: ['dunes', 'garden', 'speedway', 'bayou'] },
   { id: 'eclipse', name: 'ECLIPSE CUP', tracks: ['cavern', 'temple', 'serpentine', 'lunar'] },
-  { id: 'extreme', name: 'EXTREME CUP', tracks: ['summit', 'chasm', 'velodrome', 'spire', 'aqueduct', 'aurora'] },
+  { id: 'extreme', name: 'EXTREME CUP', tracks: ['summit', 'chasm', 'velodrome', 'spire'] },
+  { id: 'apex', name: 'APEX CUP', tracks: ['aqueduct', 'aurora', 'foundry', 'coral'] },
 ];
 
 export const GP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1] as const;

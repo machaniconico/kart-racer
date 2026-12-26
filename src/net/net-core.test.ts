@@ -136,9 +136,10 @@ describe('control protocol', () => {
     }
   });
 
-  it('isolates protocol v22 rooms from earlier versions', () => {
-    expect(PROTOCOL_VERSION).toBe(22);
-    expect(ROOM_PREFIX).toBe('pcircuit-v22-');
+  it('isolates protocol v23 rooms from earlier versions', () => {
+    expect(PROTOCOL_VERSION).toBe(23);
+    expect(ROOM_PREFIX).toBe('pcircuit-v23-');
+    expect(fromPeerId('pcircuit-v22-AB2X')).toBeNull();
     expect(fromPeerId('pcircuit-v21-AB2X')).toBeNull();
     expect(fromPeerId('pcircuit-v20-AB2X')).toBeNull();
     expect(fromPeerId('pcircuit-v19-AB2X')).toBeNull();
@@ -713,7 +714,7 @@ describe('input packets and host buffer', () => {
 
 it('lists the same course ids as the sim registry', () => {
   expect(PROTOCOL_TRACK_IDS).toEqual(TRACK_IDS);
-  expect(PROTOCOL_TRACK_IDS).toHaveLength(22);
+  expect(PROTOCOL_TRACK_IDS).toHaveLength(24);
 });
 
 it('keeps the net core independent of sim runtime and three', () => {

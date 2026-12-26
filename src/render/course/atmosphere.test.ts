@@ -23,15 +23,17 @@ import { velodrome } from './themes/velodrome';
 import { spire } from './themes/spire';
 import { aqueduct } from './themes/aqueduct';
 import { aurora } from './themes/aurora';
+import { foundry } from './themes/foundry';
+import { coral } from './themes/coral';
 
 const ALL_THEMES = {
   meadow, canyon, snowpeak, neon, harbor, forest, volcano, skyline,
   dunes, garden, speedway, bayou, cavern, temple, serpentine, lunar,
-  summit, chasm, velodrome, spire, aqueduct, aurora,
+  summit, chasm, velodrome, spire, aqueduct, aurora, foundry, coral,
 };
 
 describe('AtmosphereSystem & theme atmosphere specs', () => {
-  it('defines atmosphere and dust color for all 22 course themes', () => {
+  it('defines atmosphere and dust color for all 24 course themes', () => {
     for (const [id, theme] of Object.entries(ALL_THEMES)) {
       expect(theme.atmosphere, `${id}.atmosphere`).toBeDefined();
       expect(theme.atmosphere!.count, `${id}.count`).toBeGreaterThanOrEqual(80);

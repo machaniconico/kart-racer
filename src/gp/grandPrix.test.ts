@@ -27,16 +27,17 @@ function freezeDeep(value: object): void {
 }
 
 describe('Grand Prix', () => {
-  it('defines five cups in TRACK_IDS order and the eight-place points table', () => {
+  it('defines six cups in TRACK_IDS order and the eight-place points table', () => {
     expect(CUPS).toEqual([
       { id: 'sunrise', name: 'SUNRISE CUP', tracks: ['meadow', 'canyon', 'snowpeak', 'neon'] },
       { id: 'horizon', name: 'HORIZON CUP', tracks: ['harbor', 'forest', 'volcano', 'skyline'] },
       { id: 'zenith', name: 'ZENITH CUP', tracks: ['dunes', 'garden', 'speedway', 'bayou'] },
       { id: 'eclipse', name: 'ECLIPSE CUP', tracks: ['cavern', 'temple', 'serpentine', 'lunar'] },
-      { id: 'extreme', name: 'EXTREME CUP', tracks: ['summit', 'chasm', 'velodrome', 'spire', 'aqueduct', 'aurora'] },
+      { id: 'extreme', name: 'EXTREME CUP', tracks: ['summit', 'chasm', 'velodrome', 'spire'] },
+      { id: 'apex', name: 'APEX CUP', tracks: ['aqueduct', 'aurora', 'foundry', 'coral'] },
     ]);
     for (const cup of CUPS) {
-      expect(cup.tracks).toHaveLength(cup.id === 'extreme' ? 6 : 4);
+      expect(cup.tracks).toHaveLength(4);
       expect(TRACK_IDS.filter(trackId => cup.tracks.includes(trackId))).toEqual(cup.tracks);
     }
     expect(CUPS.flatMap(cup => cup.tracks)).toEqual(TRACK_IDS);

@@ -22,11 +22,13 @@ import { velodrome } from './velodrome';
 import { spire } from './spire';
 import { aqueduct } from './aqueduct';
 import { aurora } from './aurora';
+import { foundry } from './foundry';
+import { coral } from './coral';
 
 export const TRACK_IDS: readonly TrackId[] = Object.freeze([
   'meadow', 'canyon', 'snowpeak', 'neon', 'harbor', 'forest', 'volcano', 'skyline',
   'dunes', 'garden', 'speedway', 'bayou', 'cavern', 'temple', 'serpentine', 'lunar',
-  'summit', 'chasm', 'velodrome', 'spire', 'aqueduct', 'aurora',
+  'summit', 'chasm', 'velodrome', 'spire', 'aqueduct', 'aurora', 'foundry', 'coral',
 ]);
 const cache = new Map<TrackId, Track>();
 
@@ -34,7 +36,7 @@ const cache = new Map<TrackId, Track>();
 export const TRACKS: Readonly<Record<TrackId, TrackDef>> = Object.freeze(Object.fromEntries(
   [meadow, canyon, snowpeak, neon, harbor, forest, volcano, skyline,
     dunes, garden, speedway, bayou, cavern, temple, serpentine, lunar,
-    summit, chasm, velodrome, spire, aqueduct, aurora].map(def => {
+    summit, chasm, velodrome, spire, aqueduct, aurora, foundry, coral].map(def => {
     const track = buildTrack(def);
     cache.set(def.id, track);
     return [def.id, track.def];

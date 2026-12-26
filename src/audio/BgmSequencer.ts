@@ -43,6 +43,7 @@ const TRACK_STYLE: Readonly<Record<TrackId, keyof typeof PRESETS>> = {
   aurora: 'cyber', neon: 'cyber', skyline: 'cyber', speedway: 'cyber', lunar: 'cyber',
   snowpeak: 'snow', cavern: 'snow', bayou: 'snow', serpentine: 'snow',
   summit: 'extreme', chasm: 'extreme', velodrome: 'extreme', spire: 'extreme',
+  foundry: 'extreme', coral: 'bright',
 };
 
 export function midiToHz(midi: number): number {

@@ -260,7 +260,7 @@ describe('H1 handling', () => {
 // | chasm      | 61.47199074074073 -> 61.35069444444444 | 0 -> 0 | 0 -> 0 |
 // | velodrome  | 61.047453703703695 -> 60.92893518518517 | 0 -> 1 | 0 -> 0 |
 // | spire      | 70.32361111111112 -> 70.0900462962963 | 0 -> 0 | 0 -> 0 |
-type Baseline = { version: 'v15' | 'v16' | 'm9' | 'm10' | 'm11' | 'm12'; meanLap: number; wallHits: number; bandHits: number };
+type Baseline = { version: 'v15' | 'v16' | 'm9' | 'm10' | 'm11' | 'm12' | 'm14'; meanLap: number; wallHits: number; bandHits: number };
 const BASELINE = {
   meadow: { version: 'm12', meanLap: 68.56458333333335, wallHits: 1, bandHits: 0 },
   canyon: { version: 'm12', meanLap: 68.61041666666667, wallHits: 0, bandHits: 0 },
@@ -285,6 +285,8 @@ const BASELINE = {
   // M12-32 / darwin-arm64: seeds 1, 42, 98765, eight normal CPUs × three laps, items enabled.
   aqueduct: { version: 'm12', meanLap: 63.23541666666668, wallHits: 0, bandHits: 0 },
   aurora: { version: 'm12', meanLap: 62.16018518518518, wallHits: 0, bandHits: 0 },
+  foundry: { version: 'm14', meanLap: 64.91226851851852, wallHits: 0, bandHits: 0 },
+  coral: { version: 'm14', meanLap: 65.17916666666665, wallHits: 0, bandHits: 0 },
 } satisfies Record<(typeof tracks.TRACK_IDS)[number], Baseline>;
 const SEEDS = [1, 42, 98765];
 
