@@ -38,7 +38,7 @@ import { GrandPrixUI } from './ui/GrandPrixUI';
 import { LobbyUI } from './ui/LobbyUI';
 import { DEFAULT_KART_CUSTOM } from './render/kartCustom';
 import { GarageUI } from './ui/GarageUI';
-import { loadGraphicsQuality, saveGraphicsQuality, loadKartCustom, saveKartCustom, loadSpeedClass, loadMirrored, saveSpeedClass, saveMirrored, loadAutoAccelerate, loadBest, loadCpuLevel, loadCupTrophies, loadKartClass, loadMuted, loadSensitivity, loadSteerAssist, saveAutoAccelerate, saveBest, saveCpuLevel, saveCupTrophy, saveKartClass, saveMuted, saveSensitivity, saveSteerAssist } from './storage';
+import { isVolumePercent, loadBgmVolume, loadSfxVolume, saveBgmVolume, saveSfxVolume, loadGraphicsQuality, saveGraphicsQuality, loadKartCustom, saveKartCustom, loadSpeedClass, loadMirrored, saveSpeedClass, saveMirrored, loadAutoAccelerate, loadBest, loadCpuLevel, loadCupTrophies, loadKartClass, loadMuted, loadSensitivity, loadSteerAssist, saveAutoAccelerate, saveBest, saveCpuLevel, saveCupTrophy, saveKartClass, saveMuted, saveSensitivity, saveSteerAssist } from './storage';
 
 const root = document.querySelector<HTMLDivElement>('#app')!;
 const ui = new GameUI(root, 0);
@@ -120,8 +120,14 @@ ui.setCupTrophies(loadCupTrophies(), cpuLevel);
 let gp: GrandPrix | null = null;
 const gpUi = new GrandPrixUI(root, { onNext: gpNext });
 let muted = loadMuted();
+let bgmVolume = loadBgmVolume();
+let sfxVolume = loadSfxVolume();
 audio.setMuted(muted);
 ui.setMuted(muted);
+audio.setBgmVolume(bgmVolume / 100);
+audio.setSfxVolume(sfxVolume / 100);
+ui.setBgmVolume(bgmVolume);
+ui.setSfxVolume(sfxVolume);
 let sensitivity = loadSensitivity();
 controls.setSteerSensitivity(sensitivity);
 ui.setSensitivity(sensitivity);
@@ -645,6 +651,8 @@ function setLocal(next: typeof mode, id: number): void {
   audio.dispose();
   audio = new AudioEngine(id);
   audio.setMuted(muted);
+  audio.setBgmVolume(bgmVolume / 100);
+  audio.setSfxVolume(sfxVolume / 100);
   if (screen === 'title' || screen === 'garage' || screen === 'lobby') audio.setMenuBgm('menu');
   else playResultsBgm();
   if (next === 'guest' && !muted && !fatal && !document.hidden) void audio.unlock();
@@ -1172,6 +1180,28 @@ bind('mute', () => {
   ui.setMuted(muted);
   saveMuted(muted);
   if (!muted && !paused && !fatal) void audio.unlock();
+});
+
+function bindVolume(channel: 'bgm' | 'sfx', apply: (percent: number) => void): void {
+  for (const screen of ['title', 'pause']) {
+    root.querySelector(`#${channel}-vol-${screen}`)?.addEventListener('input', (event) => {
+      const percent = Number((event.target as HTMLInputElement).value);
+      if (isVolumePercent(percent)) apply(percent);
+    });
+  }
+}
+
+bindVolume('bgm', (percent) => {
+  bgmVolume = percent;
+  audio.setBgmVolume(percent / 100);
+  ui.setBgmVolume(percent);
+  saveBgmVolume(percent);
+});
+bindVolume('sfx', (percent) => {
+  sfxVolume = percent;
+  audio.setSfxVolume(percent / 100);
+  ui.setSfxVolume(percent);
+  saveSfxVolume(percent);
 });
 
 for (const id of ['assist-title', 'assist-pause']) {

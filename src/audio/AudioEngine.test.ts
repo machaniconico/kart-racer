@@ -135,8 +135,10 @@ describe('AudioEngine layered effects', () => {
     expect(nodes.noise.length - before).toBe(noise);
 
     const master = nodes.gain[0]!;
-    const effectsBus = nodes.gain[1]!;
-    expect(effectsBus.connect).toHaveBeenCalledWith(master);
+    const effectsBus = nodes.gain[3]!;
+    const sfxBus = nodes.gain[2]!;
+    expect(effectsBus.connect).toHaveBeenCalledWith(sfxBus);
+    expect(sfxBus.connect).toHaveBeenCalledWith(master);
     const envelopes = nodes.gain.filter(node => node.gain.linearRampToValueAtTime.mock.calls.length > 0);
     expect(envelopes).toHaveLength(tones + noise);
     for (const envelope of envelopes) {
@@ -148,7 +150,7 @@ describe('AudioEngine layered effects', () => {
   });
 
   it('leaves a single countdown at full level and attenuates stacked impacts until they end', () => {
-    const bus = nodes.gain[1]!;
+    const bus = nodes.gain[3]!;
     engine.playEvents([{ type: 'countdown', kartId: -1 }]);
     expect(bus.gain.setValueAtTime).not.toHaveBeenCalled();
     for (let i = 0; i < 6; i++) engine.playEvents([{ type: 'explode', kartId: 0 }]);

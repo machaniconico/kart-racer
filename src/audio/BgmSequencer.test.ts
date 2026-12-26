@@ -3,17 +3,20 @@ import { TRACK_IDS } from '../sim/tracks';
 import { BgmSequencer, bgmPresetForTrack, midiToHz, stepNotePlan } from './BgmSequencer';
 
 const STYLES = [
-  { track: 'meadow', bpm: 138, peers: ['harbor', 'forest', 'garden', 'aqueduct', 'coral'] },
-  { track: 'canyon', bpm: 132, peers: ['dunes', 'temple'] },
-  { track: 'aurora', bpm: 148, peers: ['neon', 'skyline', 'speedway', 'lunar'] },
-  { track: 'snowpeak', bpm: 130, peers: ['cavern', 'bayou', 'serpentine'] },
-  { track: 'summit', bpm: 158, peers: ['volcano', 'chasm', 'velodrome', 'spire', 'foundry'] },
+  { track: 'meadow', bpm: 138, peers: ['garden', 'coral'] },
+  { track: 'canyon', bpm: 132, peers: ['dunes'] },
+  { track: 'aurora', bpm: 148, peers: ['neon', 'skyline', 'lunar'] },
+  { track: 'snowpeak', bpm: 130, peers: ['serpentine'] },
+  { track: 'summit', bpm: 158, peers: ['volcano', 'chasm', 'spire', 'foundry'] },
+  { track: 'harbor', bpm: 126, peers: ['aqueduct'] },
+  { track: 'forest', bpm: 118, peers: ['temple', 'bayou', 'cavern'] },
+  { track: 'speedway', bpm: 152, peers: ['velodrome'] },
 ] as const;
 
 describe('BGM patterns', () => {
-  it('assigns all 24 courses to five shared presets', () => {
+  it('assigns all 24 courses to eight shared presets', () => {
     expect(STYLES.flatMap(({ track, peers }) => [track, ...peers]).sort()).toEqual([...TRACK_IDS].sort());
-    expect(new Set(TRACK_IDS.map(bgmPresetForTrack)).size).toBe(5);
+    expect(new Set(TRACK_IDS.map(bgmPresetForTrack)).size).toBe(8);
   });
 
   it.each(STYLES)('arranges four distinct bars at $bpm BPM for $track and its peers', ({ track, bpm, peers }) => {

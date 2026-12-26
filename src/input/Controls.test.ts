@@ -74,6 +74,23 @@ function screenRightFromControls(): number {
 const RIGHT = 0.5;
 const LEFT = -0.5;
 
+describe('Controls touchmove', () => {
+  it.each([
+    { insidePause: true, fingers: 1, prevented: false },
+    { insidePause: true, fingers: 2, prevented: true },
+    { insidePause: false, fingers: 1, prevented: true },
+  ])('sets defaultPrevented to $prevented for $fingers finger(s) with insidePause=$insidePause', ({ insidePause, fingers, prevented }) => {
+    vi.stubGlobal('Element', FakeElement);
+    Object.assign(root, {
+      closest: (selectors: string) => insidePause && selectors.split(/,\s*/).includes('.pause-content') ? root : null,
+    });
+    const event = new Event('touchmove', { cancelable: true });
+    Object.assign(event, { touches: Array(fingers) });
+    root.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(prevented);
+  });
+});
+
 describe('Controls rear view', () => {
   const rearPad = (index: number, pressed: boolean) => ({
     connected: true,

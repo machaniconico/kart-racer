@@ -10,6 +10,10 @@ const MENU_GAIN = 0.36;
 export class AudioEngine {
   private context: AudioContext | null = null;
   private master: GainNode | null = null;
+  private bgmBus: GainNode | null = null;
+  private sfxBus: GainNode | null = null;
+  private bgmVolume = 1;
+  private sfxVolume = 1;
   private effectsGain: GainNode | null = null;
   private effectsPeak = 0;
   private engineGain: GainNode | null = null;
@@ -64,10 +68,10 @@ export class AudioEngine {
       this.stopBgm();
       return;
     }
-    if (this.suspended || !this.context || !this.master || this.context.state !== 'running') return;
-    this.setMasterGain(this.muted ? 0 : MENU_GAIN);
+    if (this.suspended || !this.context || !this.bgmBus || this.context.state !== 'running') return;
+    this.setGain(this.master, this.muted ? 0 : MENU_GAIN);
     if (this.playingTrack !== kind) {
-      this.bgm.start(this.context, this.master, kind);
+      this.bgm.start(this.context, this.bgmBus, kind);
       this.playingTrack = kind;
     }
   }
@@ -75,19 +79,31 @@ export class AudioEngine {
   setMuted(value: boolean): void {
     this.muted = value;
     if (value) this.stopEffects();
-    this.setMasterGain(value || (!this.active && this.menuBgm === null) ? 0 : this.active ? RACE_GAIN : MENU_GAIN);
+    this.setGain(this.master, value || (!this.active && this.menuBgm === null) ? 0 : this.active ? RACE_GAIN : MENU_GAIN);
   }
 
-  private setMasterGain(gain: number): void {
-    if (!this.context || !this.master) return;
+  setBgmVolume(level: number): void {
+    if (!Number.isFinite(level)) return;
+    this.bgmVolume = Math.max(0, Math.min(1, level));
+    this.setGain(this.bgmBus, this.bgmVolume);
+  }
+
+  setSfxVolume(level: number): void {
+    if (!Number.isFinite(level)) return;
+    this.sfxVolume = Math.max(0, Math.min(1, level));
+    this.setGain(this.sfxBus, this.sfxVolume);
+  }
+
+  private setGain(bus: GainNode | null, gain: number): void {
+    if (!this.context || !bus) return;
     const time = this.context.currentTime;
-    this.master.gain.cancelScheduledValues(time);
-    if (gain === 0) this.master.gain.setValueAtTime(0, time);
-    else this.master.gain.setTargetAtTime(gain, time, 0.03);
+    bus.gain.cancelScheduledValues(time);
+    if (gain === 0) bus.gain.setValueAtTime(0, time);
+    else bus.gain.setTargetAtTime(gain, time, 0.03);
   }
 
   update(state: RaceState): void {
-    if (this.disposed || !this.context || !this.master) return;
+    if (this.disposed || !this.context || !this.master || !this.bgmBus) return;
     if (state.phase === 'finished') {
       this.finishRace();
       return;
@@ -108,7 +124,7 @@ export class AudioEngine {
     } else {
       if (this.context.state === 'running') {
         if (this.playingTrack !== state.trackId) {
-          this.bgm.start(this.context, this.master, state.trackId);
+          this.bgm.start(this.context, this.bgmBus, state.trackId);
           this.bgm.setFinalLap(this.finalLapTriggered);
           this.playingTrack = state.trackId;
         }
@@ -271,7 +287,7 @@ export class AudioEngine {
     this.active = false;
     this.stopBgm();
     if (!this.context) return;
-    this.setMasterGain(0);
+    this.setGain(this.master, 0);
     this.engineGain?.gain.setValueAtTime(0, this.context.currentTime);
     this.driftGain?.gain.setValueAtTime(0, this.context.currentTime);
     this.stopEffects();
@@ -288,6 +304,8 @@ export class AudioEngine {
       source.disconnect();
     }
     this.continuousSources.length = 0;
+    this.bgmBus?.disconnect();
+    this.sfxBus?.disconnect();
     this.master?.disconnect();
     if (this.context && this.context.state !== 'closed') void this.context.close().catch(() => {});
     this.context = null;
@@ -307,9 +325,16 @@ export class AudioEngine {
     master.connect(context.destination);
     this.master = master;
 
+    this.bgmBus = context.createGain();
+    this.bgmBus.gain.value = this.bgmVolume;
+    this.bgmBus.connect(master);
+    this.sfxBus = context.createGain();
+    this.sfxBus.gain.value = this.sfxVolume;
+    this.sfxBus.connect(master);
+
     const effectsGain = context.createGain();
     effectsGain.gain.value = 1;
-    effectsGain.connect(master);
+    effectsGain.connect(this.sfxBus);
     this.effectsGain = effectsGain;
 
     const engineGain = context.createGain();
@@ -319,7 +344,7 @@ export class AudioEngine {
     engineFilter.frequency.value = 420;
     engineFilter.Q.value = 0.7;
     engineFilter.connect(engineGain);
-    engineGain.connect(master);
+    engineGain.connect(this.sfxBus);
     this.engineGain = engineGain;
     this.engineFilter = engineFilter;
     const engine = context.createOscillator();
@@ -360,7 +385,7 @@ export class AudioEngine {
     driftGain.gain.value = 0;
     driftSource.connect(driftFilter);
     driftFilter.connect(driftGain);
-    driftGain.connect(master);
+    driftGain.connect(this.sfxBus);
     driftSource.start();
     this.driftFilter = driftFilter;
     this.driftGain = driftGain;

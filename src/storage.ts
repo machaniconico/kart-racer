@@ -46,6 +46,11 @@ const BEST_KEY = 'pocket-circuit.best.v1';
 const BEST_KEY_V2 = 'pocket-circuit.best.v2';
 const BEST_KEY_V3 = 'pocket-circuit.best.v3';
 const BEST_KEY_V4 = 'pocket-circuit.best.v4';
+export const BGM_VOLUME_KEY = 'pocket-circuit.bgm-volume.v1';
+export const SFX_VOLUME_KEY = 'pocket-circuit.sfx-volume.v1';
+export const VOLUME_MIN = 0;
+export const VOLUME_MAX = 100;
+export const VOLUME_DEFAULT = 100;
 const MUTE_KEY = 'pocket-circuit.muted.v1';
 const SENSITIVITY_KEY = 'pocket-circuit.steer-sensitivity.v1';
 const ASSIST_KEY = 'pocket-circuit.steer-assist.v1';
@@ -212,6 +217,28 @@ export function loadMuted(): boolean {
 export function saveMuted(muted: boolean): void {
   try { localStorage.setItem(MUTE_KEY, String(muted)); } catch { /* Audio remains usable without persistence. */ }
 }
+
+export function isVolumePercent(percent: number): boolean {
+  return Number.isInteger(percent) && percent >= VOLUME_MIN && percent <= VOLUME_MAX;
+}
+
+function loadVolume(key: string): number {
+  try {
+    const raw = localStorage.getItem(key);
+    if (typeof raw === 'string' && /^(?:0|[1-9][0-9]?|100)$/.test(raw)) return Number(raw);
+  } catch { /* Storage unavailable. */ }
+  return VOLUME_DEFAULT;
+}
+
+function saveVolume(key: string, percent: number): void {
+  if (!isVolumePercent(percent)) return;
+  try { localStorage.setItem(key, String(percent)); } catch { /* Audio remains usable without persistence. */ }
+}
+
+export function loadBgmVolume(): number { return loadVolume(BGM_VOLUME_KEY); }
+export function loadSfxVolume(): number { return loadVolume(SFX_VOLUME_KEY); }
+export function saveBgmVolume(percent: number): void { saveVolume(BGM_VOLUME_KEY, percent); }
+export function saveSfxVolume(percent: number): void { saveVolume(SFX_VOLUME_KEY, percent); }
 
 export function loadSensitivity(): number {
   try {

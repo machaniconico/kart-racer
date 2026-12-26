@@ -619,6 +619,10 @@ h1 span { color: var(--lime); }
 .sens-slider { flex: 1 1 auto; min-width: 0; width: 100%; max-width: 200px; height: 28px; accent-color: var(--lime); touch-action: pan-x; }
 .sens-value { min-width: 1ch; font-variant-numeric: tabular-nums; }
 .pause-content .sens-setting { margin: 0 0 16px; color: var(--ink); }
+.volume-setting > div { display: grid; grid-template-columns: 3.5em minmax(0, 1fr) 5ch; align-items: center; gap: 10px; min-height: 44px; font-size: 12px; font-weight: 700; }
+.volume-setting .sens-slider { max-width: none; min-height: 44px; margin: 0; cursor: pointer; touch-action: pan-y; }
+.volume-setting output { text-align: right; }
+.pause-content .volume-setting .sens-slider:focus-visible { outline-color: var(--ink); }
 #pause-dialog { touch-action: pan-y; }
 #pause-dialog .pause-content { max-height: 100%; overflow-y: auto; }
 .quality-setting { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 0 12px; font-size: 11px; font-weight: 700; }

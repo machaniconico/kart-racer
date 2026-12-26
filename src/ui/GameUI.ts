@@ -1,3 +1,4 @@
+import { isVolumePercent } from '../storage';
 import { isGraphicsQualityPreset, type GraphicsQualityPreset } from '../render/adaptiveQuality';
 import type { RaceVariant } from '../sim/speedClass';
 import { isDangerZone, knockoutStandings, KNOCKOUT_LAPS, type KnockoutState } from '../sim/knockout';
@@ -33,6 +34,21 @@ export type PlayMode = 'race' | 'gp' | 'timeattack' | 'knockout';
 type Mode = 'solo' | 'host' | 'guest';
 
 const arrow = icon('<path d="M4 12h15M13 5l7 7-7 7"/>');
+function volumeSettings(screen: 'title' | 'pause'): string {
+  function row(channel: 'bgm' | 'sfx', label: string, ariaLabel: string): string {
+    const id = `${channel}-vol-${screen}`;
+    return `<div>
+      <label for="${id}">${label}</label>
+      <input id="${id}" class="sens-slider" type="range" min="0" max="100" step="5" value="100" aria-label="${ariaLabel}" aria-valuetext="100%">
+      <output id="${id}-value" for="${id}" class="sens-value">100%</output>
+    </div>`;
+  }
+  return `<div class="volume-setting">
+    ${row('bgm', 'BGM', 'BGM の音量')}
+    ${row('sfx', '効果音', '効果音の音量')}
+  </div>`;
+}
+
 const volume = icon('<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path class="sound-wave" d="M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/><path class="sound-cross" d="m16 9 6 6m0-6-6 6"/>');
 const pauseIcon = icon('<path d="M8 5v14M16 5v14"/>');
 const garageIcon = icon('<path d="M14.5 5.5a4 4 0 0 0-5.2 5.2L4 16v4h4l5.3-5.3a4 4 0 0 0 5.2-5.2l-2.8 2.8-3-.8-.8-3 2.6-3Z"/>');
@@ -197,6 +213,7 @@ export class GameUI {
               <label class="assist-setting"><span>ハンドルアシスト</span><input id="assist-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
               <label class="assist-setting"><span>自動アクセル</span><input id="auto-accel-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
               <label class="assist-setting solo-only"><span>オートラン（AI運転）</span><input id="autorun-title" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
+              ${volumeSettings('title')}
             </div>
           </div>
           <div class="title-challenges">
@@ -270,6 +287,7 @@ export class GameUI {
       </section>
 
       <section id="pause-dialog" class="modal-overlay" hidden><div class="pause-content" role="dialog" aria-modal="true" aria-labelledby="pause-heading"><span id="pause-eyebrow" class="eyebrow">TAKE A BREATHER</span><h2 id="pause-heading">ひとやすみ。</h2><p id="pause-message">レースはここで待っています。</p><label class="sens-setting touch-only"><span class="sens-name">ステア感度</span><input id="sens-pause" class="sens-slider" type="range" min="1" max="5" step="1" value="3" aria-label="ステア感度（左: ゆるやか、右: 敏感）"><output class="sens-value">3</output></label><label class="assist-setting"><span>ハンドルアシスト</span><input id="assist-pause" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label><label class="assist-setting"><span>自動アクセル</span><input id="auto-accel-pause" type="checkbox" role="switch"><span class="assist-status" aria-hidden="true"></span></label>
+        ${volumeSettings('pause')}
         <div class="quality-setting">
           <label for="quality-pause">画質</label>
           <select id="quality-pause"><option value="auto">自動</option><option value="high">高画質</option><option value="low">軽量</option></select>
@@ -1048,6 +1066,20 @@ export class GameUI {
     select.addEventListener('change', () => {
       if (isGraphicsQualityPreset(select.value)) listener(select.value);
     });
+  }
+
+  setBgmVolume(percent: number): void { this.setVolume('bgm', percent); }
+  setSfxVolume(percent: number): void { this.setVolume('sfx', percent); }
+
+  private setVolume(channel: 'bgm' | 'sfx', percent: number): void {
+    if (!isVolumePercent(percent)) return;
+    for (const screen of ['title', 'pause']) {
+      const id = `${channel}-vol-${screen}`;
+      const slider = this.get<HTMLInputElement>(id);
+      slider.value = String(percent);
+      slider.setAttribute('aria-valuetext', `${percent}%`);
+      this.text(`${id}-value`, `${percent}%`);
+    }
   }
 
   setSensitivity(level: number): void {

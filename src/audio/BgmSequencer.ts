@@ -121,16 +121,63 @@ const PRESETS = {
     bassGroove: [0, 0, 7, -1, 0, 0, 12, 7, 0, 0, 7, -1, 0, 12, 7, -1],
     arpOrder: [0, 2, 1, 2, 0, 3, 2, 1], kickSteps: [0, 3, 4, 8, 11, 12],
   }),
+  // D major, open fifths with a floating offbeat answer.
+  ocean: arrange({
+    bpm: 126, leadWave: 'sine', leadLayer: 'sawtooth', bassWave: 'triangle',
+    leadBars: [
+      [74,  0,  0, 81,  0, 78, 76,  0, 79,  0, 83,  0,  0, 81, 79,  0],
+      [78,  0,  0, 86,  0, 83, 81,  0, 76,  0, 81,  0, 85,  0, 81,  0],
+      [83,  0, 86,  0,  0, 91, 90,  0, 86,  0,  0, 81,  0, 78, 81,  0],
+      [79,  0, 83,  0, 86,  0, 83, 79, 81,  0,  0, 76,  0, 73, 76,  0],
+    ],
+    chords: [chord(38), chord(43), chord(47, 3), chord(45), chord(43), chord(38), chord(40, 3), chord(45)],
+    bassGroove: [0, -1, -1, 7, -1, 12, -1, 7, 0, -1, -1, 12, -1, -1, 7, -1],
+    arpOrder: [0, 2, 3, 2, 1, 2, 3, 1], kickSteps: [0, 6, 8, 12],
+  }),
+  // D Dorian, a descending call answered by the bright sixth over G.
+  mystic: arrange({
+    bpm: 118, leadWave: 'triangle', leadLayer: 'square', bassWave: 'sine',
+    leadBars: [
+      [81,  0,  0, 77,  0, 76, 74,  0,  0, 79,  0, 83,  0, 79,  0, 74],
+      [81,  0,  0, 77,  0, 74,  0, 72,  0, 76,  0, 79,  0, 76, 74,  0],
+      [77,  0, 81,  0,  0, 84,  0, 81,  0, 83,  0, 86,  0, 83, 79,  0],
+      [76,  0,  0, 79,  0, 83,  0, 79, 81,  0, 76,  0,  0, 72, 74,  0],
+    ],
+    chords: [chord(38, 3), chord(43), chord(38, 3), chord(48), chord(41), chord(43), chord(40, 3), chord(45, 3)],
+    bassGroove: [0, -1, -1, -1, 7, -1, 12, -1, 0, -1, -1, 7, -1, -1, 12, -1],
+    arpOrder: [3, 2, 1, 2, 0, 1, 2, 1], kickSteps: [0, 7, 8, 14],
+  }),
+  // F-sharp minor, repeated sixteenths with a C-sharp major turnaround.
+  circuit: arrange({
+    bpm: 152, leadWave: 'sawtooth', leadLayer: 'triangle', bassWave: 'square',
+    leadBars: [
+      [78, 78,  0, 81, 78,  0, 85, 81, 86,  0, 81, 78, 81, 81,  0, 86],
+      [88, 88,  0, 83, 80,  0, 83, 88, 85,  0, 81, 78, 81,  0, 85,  0],
+      [86, 86,  0, 81, 86,  0, 90, 86, 88, 88,  0, 83, 88,  0, 92, 88],
+      [90,  0, 86, 83, 86, 86,  0, 83, 85,  0, 80, 77, 73,  0, 77,  0],
+    ],
+    chords: [chord(42, 3), chord(38), chord(40), chord(42, 3), chord(38), chord(40), chord(47, 3), chord(37)],
+    bassGroove: [0, 7, 12, -1, 0, 7, 12, 7, 0, 7, 12, -1, 0, 0, 7, 12],
+    arpOrder: [0, 1, 0, 2, 3, 2, 1, 2], kickSteps: [0, 4, 6, 8, 12, 15],
+  }),
 } satisfies Record<string, BgmPreset>;
 
-const TRACK_STYLE: Readonly<Record<TrackId, keyof typeof PRESETS>> = {
-  meadow: 'bright', harbor: 'bright', forest: 'bright', garden: 'bright', aqueduct: 'bright',
-  canyon: 'desert', dunes: 'desert', temple: 'desert', volcano: 'extreme',
-  aurora: 'cyber', neon: 'cyber', skyline: 'cyber', speedway: 'cyber', lunar: 'cyber',
-  snowpeak: 'snow', cavern: 'snow', bayou: 'snow', serpentine: 'snow',
-  summit: 'extreme', chasm: 'extreme', velodrome: 'extreme', spire: 'extreme',
-  foundry: 'extreme', coral: 'bright',
+export type RaceBgmStyle = keyof typeof PRESETS;
+
+const TRACK_STYLE: Readonly<Record<TrackId, RaceBgmStyle>> = {
+  meadow: 'bright', garden: 'bright', coral: 'bright',
+  canyon: 'desert', dunes: 'desert',
+  aurora: 'cyber', neon: 'cyber', skyline: 'cyber', lunar: 'cyber',
+  snowpeak: 'snow', serpentine: 'snow',
+  summit: 'extreme', foundry: 'extreme', volcano: 'extreme', chasm: 'extreme', spire: 'extreme',
+  harbor: 'ocean', aqueduct: 'ocean',
+  forest: 'mystic', temple: 'mystic', bayou: 'mystic', cavern: 'mystic',
+  speedway: 'circuit', velodrome: 'circuit',
 };
+
+export function bgmStyleForTrack(trackId: TrackId): RaceBgmStyle {
+  return TRACK_STYLE[trackId];
+}
 
 const MENU_PRESETS = {
   // F major: syncopated plucks over a bass line that pushes into each chord change.
@@ -167,7 +214,7 @@ export function midiToHz(midi: number): number {
 
 export function bgmPresetForTrack(trackId: BgmTrackId): BgmPreset {
   if (trackId === 'menu' || trackId === 'results') return MENU_PRESETS[trackId];
-  return PRESETS[TRACK_STYLE[trackId]];
+  return PRESETS[bgmStyleForTrack(trackId)];
 }
 
 function stepDuration(preset: BgmPreset, finalLap: boolean): number {
