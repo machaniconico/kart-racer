@@ -298,7 +298,7 @@ function fakeUi() {
     setKartClass(k: string): void; setCupTrophies(t: unknown, level: string): void; setCourseMedals(m: unknown): void;
     setPlayMode(m: string): void; setCpuLevel(l: string): void; setCup(c: string): void; setTimeAttackBest(t: number | null, b: number | null): void;
     setCourse(id: string, best: number | null): void; showResults(...args: unknown[]): void; show(s: string): void };
-  Object.assign(ui, { refs, root, playMode: 'race', courseId: 'meadow', localKartId: 0, screen: 'title', paused: false, itemsEnabled: true,
+  Object.assign(ui, { refs, root, playMode: 'race', courseId: 'meadow', localKartId: 0, screen: 'title', paused: false, itemsEnabled: true, boostKind: 'dash',
     setBackgroundResolution: () => undefined, setPaused: () => undefined, setCourseLabels: () => undefined, canvas: {} });
   return { ui, refs, root };
 }
@@ -458,6 +458,36 @@ describe('GameUI play modes', () => {
     Object.assign(state, { phase: 'racing', tick: 210, racingTicks: 30, time: 0.5 });
     kart.boostTime = 0.5;
     ui.noteEvents(rocketEvent(1));
+    update();
+    expect(refs['race-status'].textContent).toBe('DASH!');
+  });
+
+  it('labels local boosts by kind, prioritizes spin, and clears the kind after the boost ends', () => {
+    const { ui, refs, state, kart, update } = rocketUi();
+    Object.assign(state, { phase: 'racing', time: 0.5 });
+    kart.boostTime = 0.5;
+    for (const [value, label, type] of [
+      [2, 'ROCKET START!', 'boost'],
+      [3, 'JUMP TRICK!', 'trick'],
+      [4, 'SLIPSTREAM!', 'slipstream'],
+      [undefined, 'DASH!', 'boost'],
+    ] as const) {
+      ui.noteEvents([{ type: 'boost', kartId: 0, value }, { type: 'boost', kartId: 1, value: 3 }]);
+      update();
+      expect([refs['race-status'].hidden, refs['race-status'].textContent, refs['race-status'].dataset.type])
+        .toEqual([false, label, type]);
+    }
+    ui.noteEvents([{ type: 'boost', kartId: 0, value: 4 }]);
+    kart.spinTime = 0.2;
+    update();
+    expect([refs['race-status'].textContent, refs['race-status'].dataset.type]).toEqual(['SPIN!', 'spin']);
+    kart.spinTime = 0;
+    update();
+    expect(refs['race-status'].textContent).toBe('SLIPSTREAM!');
+    kart.boostTime = 0;
+    update();
+    expect(refs['race-status'].hidden).toBe(true);
+    kart.boostTime = 0.4;
     update();
     expect(refs['race-status'].textContent).toBe('DASH!');
   });
@@ -937,7 +967,7 @@ describe('GameUI instrument cluster', () => {
       classList: { toggle: () => undefined, remove: () => undefined }, setAttribute: () => undefined, dispatchEvent: () => true });
     const any = new Proxy(refs as Record<string, unknown>, { get: (target, key: string) => (target[key] ??= make()) }) as Record<string, Panel>;
     Object.assign(ui, { refs: any, roulette: createRouletteView(), lastItem: undefined, reducedMotion: { matches: reduced }, onRoulette: null,
-      settleAnims: [], inkMounted: true, lastMapTick: 0, drawMap: () => undefined });
+      settleAnims: [], motionAnims: [], inkMounted: true, lastMapTick: 0, drawMap: () => undefined });
     const state = createRace(1, { karts: 2, itemBoxes: false });
     state.phase = 'racing';
     state.time = 5;
@@ -972,6 +1002,98 @@ describe('GameUI instrument cluster', () => {
     update();
     expect(any['position-value']!.dataset.leader).toBe('true');
     expect(any['position-value']!.animate).not.toHaveBeenCalled();
+  });
+
+  describe('position delta', () => {
+    beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] }));
+    afterEach(() => vi.useRealTimers());
+
+    function withFeedback(reduced = false) {
+      const race = cluster(reduced);
+      const onOvertake = vi.fn();
+      const delta = race.any['position-delta']!;
+      delta.hidden = true;
+      Object.assign(race.ui, { screen: 'race', onOvertake });
+      return { ...race, delta, onOvertake };
+    }
+
+    it('shows gains, the lead, and losses with separate lifetimes and throttles audio', () => {
+      const { state, delta, lead, update, onOvertake } = withFeedback();
+      const third = createRace(1, { karts: 3 }).karts[2]!;
+      third.trackDistance = third.lapProgress = 250;
+      state.karts.push(third);
+      lead(false);
+      update();
+      expect(delta.hidden).toBe(true);
+      lead(true);
+      update();
+      expect([delta.hidden, delta.textContent, delta.dataset.trend]).toEqual([false, '▲ +1', 'up']);
+      expect(onOvertake).toHaveBeenCalledExactlyOnceWith(false);
+      vi.advanceTimersByTime(200);
+      third.trackDistance = third.lapProgress = 150;
+      update();
+      expect([delta.textContent, delta.dataset.trend]).toEqual(['▲ 1ST!', 'lead']);
+      expect(onOvertake).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1099);
+      expect(delta.hidden).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(delta.hidden).toBe(true);
+      third.trackDistance = third.lapProgress = 250;
+      update();
+      expect([delta.hidden, delta.textContent, delta.dataset.trend]).toEqual([false, '▼ -1', 'down']);
+      expect(onOvertake).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(899);
+      expect(delta.hidden).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(delta.hidden).toBe(true);
+      third.trackDistance = third.lapProgress = 150;
+      update();
+      expect(onOvertake.mock.calls).toEqual([[false], [true]]);
+    });
+
+    it('suppresses feedback during countdown, at 1.5 seconds, and with only one kart', () => {
+      const { ui, state, delta, lead, update, onOvertake } = withFeedback();
+      state.phase = 'countdown';
+      lead(false);
+      update();
+      lead(true);
+      update();
+      expect(delta.hidden).toBe(true);
+      state.phase = 'racing';
+      state.time = 1.5;
+      lead(false);
+      update();
+      expect(delta.hidden).toBe(true);
+      state.time = 2;
+      ui.setPlayMode('timeattack');
+      state.karts.pop();
+      update();
+      expect(delta.hidden).toBe(true);
+      expect(onOvertake).not.toHaveBeenCalled();
+    });
+
+    it('shows a static delta under reduced motion and clears it on countdown and race exit', () => {
+      const { ui, any, state, delta, lead, update, onOvertake } = withFeedback(true);
+      lead(false);
+      update();
+      lead(true);
+      update();
+      expect([delta.hidden, delta.textContent]).toEqual([false, '▲ 1ST!']);
+      expect(any['position-value']!.animate).not.toHaveBeenCalled();
+      state.phase = 'countdown';
+      lead(false);
+      update();
+      expect([delta.hidden, delta.textContent, delta.dataset.trend]).toEqual([true, '', undefined]);
+      state.phase = 'racing';
+      lead(true);
+      update();
+      expect(delta.hidden).toBe(false);
+      expect(onOvertake.mock.calls).toEqual([[true], [true]]);
+      Object.assign(ui, { title: fakeEl(), lobby: fakeEl(), race: fakeEl(), results: fakeEl() });
+      ui.show('lobby');
+      expect([delta.hidden, delta.textContent, delta.dataset.trend]).toEqual([true, '', undefined]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 
   it('flags the speed plate while boosting and writes the attribute only on change', () => {

@@ -44,6 +44,13 @@ export const GO_FLASH_MS = 160;
 export const FINISH_SLIDE_MS = 320;
 export const RESULT_ROW_STAGGER_MS = 70;
 export const POSITION_POP_MS = 180;
+const OVERTAKE_COOLDOWN_MS = 800;
+const BOOST_STATUS = {
+  dash: { label: 'DASH!', type: 'boost' },
+  rocket: { label: 'ROCKET START!', type: 'boost' },
+  trick: { label: 'JUMP TRICK!', type: 'trick' },
+  slipstream: { label: 'SLIPSTREAM!', type: 'slipstream' },
+} as const;
 
 export function ordinal(rank: number): string {
   const suffix = rank % 100 >= 11 && rank % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[rank % 10] ?? 'th';
@@ -120,8 +127,7 @@ export class GameUI {
   private previousFocus: HTMLElement | null = null;
   private lastItem: ItemType | null | undefined;
   private lastMapTick = -1;
-  /** Set by the GO-tick start-dash event (boost, value 2) for the local kart; see noteEvents. */
-  private rocketStart = false;
+  private boostKind: keyof typeof BOOST_STATUS = 'dash';
   private mapScale = 1;
   private mapOffsetX = 0;
   private mapOffsetZ = 0;
@@ -145,9 +151,12 @@ export class GameUI {
   /** Last local rank drawn in the HUD; undefined until the first frame of a race, so that frame never pops. */
   private lastPosition?: number;
   private positionAnim: Animation | undefined;
+  private positionDeltaTimer?: ReturnType<typeof setTimeout>;
+  private lastOvertakeAt?: number;
   private readonly reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
   /** Fired for the local kart only: one 'tick' per icon switch and one 'stop' when the item is revealed. */
   onRoulette: ((kind: 'tick' | 'stop') => void) | null = null;
+  onOvertake?: (tookLead: boolean) => void;
 
   constructor(private readonly root: HTMLElement, private localKartId: number) {
     // Placeholder until setCourse(); the first registered course is the default selection.
@@ -213,7 +222,7 @@ export class GameUI {
         </div>
         <aside class="title-help" aria-label="操作方法">
           <p class="help-heading">MAKE YOUR FIRST MOVE</p>
-          <div class="keyboard-help"><p><span><kbd>WASD</kbd><span class="or-text">/</span><kbd>↑ ← ↓ →</kbd></span><span>走る・曲がる</span></p><p><kbd>SPACE</kbd><span>ドリフト</span></p><p><span><kbd>SHIFT</kbd><span class="or-text">/</span><kbd>E</kbd></span><span>アイテム</span></p><p><span><kbd>B</kbd><span class="or-text">/</span><kbd>C</kbd></span><span>うしろを見る</span></p><p class="gamepad-help"><span><kbd>PAD</kbd></span><span>スティック / A・RT / X / RB・LB・Y / START</span></p></div>
+          <div class="keyboard-help"><p><span><kbd>WASD</kbd><span class="or-text">/</span><kbd>↑ ← ↓ →</kbd></span><span>走る・曲がる</span></p><p><kbd>SPACE</kbd><span>ドリフト</span></p><p><span><kbd>SHIFT</kbd><span class="or-text">/</span><kbd>E</kbd></span><span>アイテム</span></p><p><span><kbd>B</kbd><span class="or-text">/</span><kbd>C</kbd></span><span>うしろを見る</span></p><p class="gamepad-help"><span><kbd>PAD</kbd></span><span>Stick A/RT X RB/LB/Y START Back/L3/R3</span></p></div>
           <p class="touch-help">左手で曲がる。右手でドリフト。<br>アクセルは自動でも、手動でも。</p>
           <p class="drift-tip">ドリフトをためて、離すとターボ。</p>
         </aside>
@@ -225,7 +234,7 @@ export class GameUI {
       <section id="race-screen" class="screen race-screen" aria-label="レース" hidden>
         <p id="rear-view-badge" class="rear-view-badge" aria-hidden="true" hidden>REAR VIEW</p>
         <div id="screen-flash" class="screen-flash" aria-hidden="true"></div>
-        <div class="race-position" aria-label="順位とラップ"><div id="position-group" class="position-group"><span class="hud-eyebrow">POSITION</span><div><strong id="position-value">8</strong><span id="position-total" class="position-total">/ 8</span></div></div><div class="lap-group"><span class="hud-eyebrow">LAP</span><strong><span id="lap-value">1</span><span id="lap-total" class="lap-total"> / ${DEFAULT_LAPS}</span></strong></div></div>
+        <div class="race-position" aria-label="順位とラップ"><div id="position-group" class="position-group"><span class="hud-eyebrow">POSITION</span><div><strong id="position-value">8</strong><span class="position-detail"><span id="position-total" class="position-total">/ 8</span><span id="position-delta" class="position-delta" aria-hidden="true" hidden></span></span></div></div><div class="lap-group"><span class="hud-eyebrow">LAP</span><strong><span id="lap-value">1</span><span id="lap-total" class="lap-total"> / ${DEFAULT_LAPS}</span></strong></div></div>
         <div class="knockout-hud">
           <strong id="knockout-alive"></strong>
           <p id="knockout-danger" role="status" aria-live="polite"></p>
@@ -363,6 +372,10 @@ export class GameUI {
   show(screen: Screen): void {
     const returningFromReplay = this.screen === 'replay';
     const returningFromGarage = this.screen === 'garage';
+    if (screen === 'race' || this.screen === 'race') {
+      this.resetPosition();
+      this.boostKind = 'dash';
+    }
     this.screenFlash?.cancel();
     this.screenFlash = undefined;
     if (screen !== 'race') updateInkOverlay(0);
@@ -382,7 +395,6 @@ export class GameUI {
     this.setPaused(false);
     if (screen === 'race') {
       this.lastItem = undefined;
-      this.resetPosition();
       this.lastMapTick = -1;
       this.resetRoulette();
       this.get('countdown-display').dataset.count = '';
@@ -424,7 +436,15 @@ export class GameUI {
    * timers with host time and quantized snapshots.
    */
   noteEvents(events: readonly RaceEvent[]): void {
-    if (events.some(event => event.type === 'boost' && event.value === 2 && event.kartId === this.localKartId)) this.rocketStart = true;
+    for (const event of events) {
+      if (event.type !== 'boost' || event.kartId !== this.localKartId) continue;
+      switch (event.value) {
+        case 2: this.boostKind = 'rocket'; break;
+        case 3: this.boostKind = 'trick'; break;
+        case 4: this.boostKind = 'slipstream'; break;
+        default: this.boostKind = 'dash';
+      }
+    }
     const banner = bannerForEvents(events, this.localKartId, this.raceLaps);
     if (banner) this.showBanner(banner.text, banner.ms);
   }
@@ -469,6 +489,7 @@ export class GameUI {
     this.lastItem = undefined;
     this.lastMapTick = -1;
     this.resetPosition();
+    this.boostKind = 'dash';
     this.resetRoulette();
     this.root.dataset.mode = mode;
     const online = mode !== 'solo';
@@ -676,18 +697,52 @@ export class GameUI {
     this.positionAnim?.cancel();
     this.positionAnim = undefined;
     this.lastPosition = undefined;
+    this.resetPositionDelta();
+  }
+
+  private hidePositionDelta(): void {
+    clearTimeout(this.positionDeltaTimer);
+    this.positionDeltaTimer = undefined;
+    const delta = this.get('position-delta');
+    delta.hidden = true;
+    delta.textContent = '';
+    delete delta.dataset.trend;
+  }
+
+  private resetPositionDelta(): void {
+    if (this.positionDeltaTimer !== undefined) this.hidePositionDelta();
+    this.lastOvertakeAt = undefined;
   }
 
   /** Marks the leader and pops the rank once per change; nothing is written while the rank holds. */
-  private updatePosition(position: number): void {
-    if (this.lastPosition === position) return;
-    const changed = this.lastPosition !== undefined;
+  private updatePosition(position: number, showDelta: boolean): void {
+    if (!showDelta) this.resetPositionDelta();
+    const previous = this.lastPosition;
+    if (previous === position) return;
     this.lastPosition = position;
     const value = this.get('position-value');
     value.dataset.leader = String(position === 1);
-    if (!changed || (this.reducedMotion?.matches ?? false)) return;
+    if (previous === undefined) return;
+    if (showDelta) this.showPositionDelta(previous, position);
+    if (this.reducedMotion?.matches ?? false) return;
     this.positionAnim?.cancel();
     this.positionAnim = value.animate?.([{ transform: 'scale(1.18)' }, { transform: 'scale(1)' }], { duration: POSITION_POP_MS, easing: 'ease-out' });
+  }
+
+  private showPositionDelta(previous: number, position: number): void {
+    const gained = previous - position;
+    const tookLead = position === 1;
+    const delta = this.get('position-delta');
+    delta.dataset.trend = tookLead ? 'lead' : gained > 0 ? 'up' : 'down';
+    delta.textContent = tookLead ? '▲ 1ST!' : gained > 0 ? `▲ +${gained}` : `▼ ${gained}`;
+    delta.hidden = false;
+    clearTimeout(this.positionDeltaTimer);
+    this.positionDeltaTimer = setTimeout(() => this.hidePositionDelta(), gained > 0 ? 1100 : 900);
+    if (gained <= 0) return;
+    const now = performance.now();
+    if (this.lastOvertakeAt !== undefined && now - this.lastOvertakeAt < OVERTAKE_COOLDOWN_MS) return;
+    this.lastOvertakeAt = now;
+    this.onOvertake?.(tookLead);
   }
 
   private driftFill?: number;
@@ -699,7 +754,10 @@ export class GameUI {
       this.inkMounted = true;
     }
     updateInkOverlay(player?.effects.inkTime ?? 0);
-    if (!player) return;
+    if (!player) {
+      this.resetPosition();
+      return;
+    }
     this.raceLaps = state.laps;
     if (this.bannerUntil > 0 && performance.now() >= this.bannerUntil) {
       this.bannerUntil = 0;
@@ -712,7 +770,7 @@ export class GameUI {
     const position = ko?.finished && ko.latestEvent?.kartId === player.id
       ? ko.latestEvent.rank : getRank(active, this.localKartId);
     this.text('position-value', String(position));
-    this.updatePosition(position);
+    this.updatePosition(position, this.screen === 'race' && state.phase === 'racing' && state.time > 1.5 && state.karts.length > 1);
     this.text('position-total', `/ ${Math.max(active.karts.length, position)}`);
     this.text('lap-value', String(Math.min(state.laps, player.lap + 1)));
     this.text('lap-total', ` / ${state.laps}`);
@@ -741,11 +799,12 @@ export class GameUI {
     // Countdown boostTime is the start-dash hold accumulator, not a boost.
     const boosting = state.phase === 'racing' && player.boostTime > 0;
     setHidden(status, player.spinTime <= 0 && !boosting);
-    // A start dash lasts at most 1.0 s from GO (race time 0), so any boost after that is an item/drift DASH.
-    if (state.phase === 'racing' && state.time > 1) this.rocketStart = false;
-    else if (state.phase === 'countdown' && state.tick < 120) this.rocketStart = false;
-    this.text('race-status', player.spinTime > 0 ? 'SPIN!' : this.rocketStart ? 'ROCKET START!' : 'DASH!');
-    const statusType = player.spinTime > 0 ? 'spin' : 'boost';
+    // A guest can receive the start-dash event while its snapshot still shows late countdown.
+    const pendingRocket = counting && state.tick >= 120 && this.boostKind === 'rocket';
+    if ((!boosting && !pendingRocket) || (this.boostKind === 'rocket' && state.time > 1)) this.boostKind = 'dash';
+    const boostStatus = BOOST_STATUS[this.boostKind];
+    this.text('race-status', player.spinTime > 0 ? 'SPIN!' : boostStatus.label);
+    const statusType = player.spinTime > 0 ? 'spin' : boostStatus.type;
     if (status.dataset.type !== statusType) status.dataset.type = statusType;
     const speedPanel = this.get('speed-display');
     const boostState = String(boosting);

@@ -135,6 +135,7 @@ h1 span { color: var(--lime); }
 .help-heading { margin-bottom: 16px; font-size: 8px; font-weight: 750; letter-spacing: 2px; color: var(--lime); }
 .keyboard-help p { display: flex; justify-content: space-between; align-items: center; margin-top: 5px; }
 .keyboard-help p > span:first-child { display: flex; align-items: center; gap: 5px; }
+.gamepad-help { gap: 4px; white-space: nowrap; font-size: 9px; }
 .or-text { opacity: .85; font-size: 9px; }
 .drift-tip { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border-subtle); font-size: 10px; color: var(--text-label); }
 .touch-help { display: none; line-height: 1.8; }
@@ -170,7 +171,7 @@ h1 span { color: var(--lime); }
 .course-footnote { margin-left: auto; font-size: 8px; font-weight: 600; letter-spacing: 1.6px; opacity: .75; }
 
 .race-screen { pointer-events: none; text-shadow: 0 2px 10px #173d3580; touch-action: none; }
-.rear-view-badge { position: absolute; top: 108px; left: 50%; transform: translateX(-50%); padding: 2px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-pill); background: var(--surface-hud-strong); color: var(--white); font-size: 9px; font-weight: 750; line-height: 10px; letter-spacing: 1.5px; white-space: nowrap; }
+.rear-view-badge { position: absolute; top: 108px; left: 50%; transform: translateX(-50%); z-index: 4; padding: 2px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-pill); background: var(--surface-hud-strong); color: var(--white); font-size: 9px; font-weight: 750; line-height: 10px; letter-spacing: 1.5px; white-space: nowrap; }
 .race-position { position: absolute; top: 18px; left: 20px; display: flex; align-items: center; gap: 22px; padding: 10px 20px; background: var(--surface-hud); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-hud); }
 .race-position { isolation: isolate; }
 .race-position::before { content: ''; position: absolute; left: 6px; top: 10px; bottom: 10px; width: 3px; border-radius: var(--radius-pill); background: var(--lime); }
@@ -181,6 +182,10 @@ h1 span { color: var(--lime); }
 #position-value { display: inline-block; font-size: 64px; line-height: 1.02; font-weight: 900; color: var(--lime); font-variant-numeric: tabular-nums; }
 #position-value[data-leader="true"] { color: var(--gold); }
 .position-total { font-size: 16px; font-weight: 700; }
+.position-detail { position: relative; min-width: 34px; white-space: nowrap; }
+.position-delta { position: absolute; bottom: calc(100% + 2px); left: 0; font-size: 9px; line-height: 1; font-weight: 850; font-variant-numeric: tabular-nums; color: var(--ahead); }
+.position-delta[data-trend="lead"] { color: var(--gold); }
+.position-delta[data-trend="down"] { color: var(--danger-soft); }
 .lap-group { padding-left: 22px; border-left: 1px solid var(--border-strong); }
 .lap-group > strong { display: block; margin-top: 4px; font-size: 31px; }
 .lap-total { font-size: 18px; }
@@ -209,6 +214,8 @@ h1 span { color: var(--lime); }
 .wrong-way { background: var(--danger-deep); border: 1px solid var(--border-strong); padding: 10px 16px; border-radius: var(--radius-md); font-size: 13px; font-weight: 750; white-space: nowrap; }
 .race-status { padding: 6px 14px; border-radius: var(--radius-sm); background: var(--lime); color: var(--ink); font-size: 16px; letter-spacing: 3px; font-weight: 900; text-shadow: none; }
 .race-status[data-type="spin"] { background: var(--danger); color: #fff; }
+.race-status[data-type="trick"] { background: var(--gold); }
+.race-status[data-type="slipstream"] { background: var(--stage-1); }
 .speed-display { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); width: 204px; padding: 8px 14px 10px; text-align: center; background: var(--surface-hud); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-hud); }
 .speed-display::after { content: ''; position: absolute; inset: -1px; border: 2px solid var(--lime); border-radius: inherit; opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-out); }
 .speed-display[data-boosting="true"]::after { opacity: 1; }

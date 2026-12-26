@@ -224,6 +224,14 @@ export class AudioEngine {
     playRouletteSound(this.kit, kind, this.context.currentTime);
   }
 
+  playOvertake(tookLead: boolean): void {
+    if (!this.context || this.disposed || this.muted || !this.active || this.context.state !== 'running') return;
+    const now = this.context.currentTime;
+    this.tone(784, now, 0.09, 0.06, 'triangle', undefined, 0.004);
+    this.tone(1047, now + 0.065, tookLead ? 0.1 : 0.14, 0.07, 'triangle', undefined, 0.004);
+    if (tookLead) this.tone(1568, now + 0.13, 0.17, 0.075, 'triangle', undefined, 0.004);
+  }
+
   private enterFinalLap(event: RaceEvent): boolean {
     if (!this.race || this.race.laps <= 1 || this.finalLapTriggered) return false;
     // The sim publishes completed laps; the HUD displays completed + 1. Prefer the

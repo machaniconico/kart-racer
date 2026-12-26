@@ -215,6 +215,41 @@ describe('AudioEngine layered effects', () => {
     engine.suspend();
     for (const voice of voices) expect(voice.disconnect).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    [false, [784, 1047]],
+    [true, [784, 1047, 1568]],
+  ] as const)('plays and tracks the overtake chime with tookLead=%s', (tookLead, pitches) => {
+    const before = nodes.tone.length;
+    engine.playOvertake(tookLead);
+    expect(notes).toEqual(pitches);
+    const voices = nodes.tone.slice(before);
+    expect(voices).toHaveLength(pitches.length);
+    for (const [index, voice] of voices.entries()) {
+      expect(voice.start).toHaveBeenCalledWith(1 + 0.065 * index);
+      expect(voice.onended).toEqual(expect.any(Function));
+    }
+    engine.setMuted(true);
+    for (const voice of voices) {
+      expect(voice.disconnect).toHaveBeenCalledOnce();
+      expect(voice.onended).toBeNull();
+    }
+    engine.playOvertake(tookLead);
+    expect(notes).toEqual(pitches);
+    engine.suspend();
+    engine.setMuted(false);
+    engine.playOvertake(tookLead);
+    expect(notes).toEqual(pitches);
+  });
+
+  it('keeps the overtake chime silent with an active race and a suspended context', async () => {
+    vi.stubGlobal('window', { AudioContext: fakeContext('suspended') });
+    const suspended = await readyEngine();
+    suspended.playOvertake(false);
+    suspended.playOvertake(true);
+    expect(notes).toEqual([]);
+    suspended.dispose();
+  });
 });
 
 describe('AudioEngine start dash cue', () => {

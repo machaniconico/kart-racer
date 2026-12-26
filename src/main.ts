@@ -91,6 +91,7 @@ root.classList.toggle('touch-device', controls.isTouch);
 let audio = new AudioEngine(0);
 // GameUI tracks only the local kart, so other racers' roulettes stay silent online.
 ui.onRoulette = (kind) => audio.playRoulette(kind);
+ui.onOvertake = (tookLead) => audio.playOvertake(tookLead);
 /** Title selection; solo races and new rooms start on this course. */
 let course: TrackId = 'meadow';
 let soloLaps = DEFAULT_LAPS;
